@@ -96,8 +96,8 @@ export class DrawingUI {
     });
 
     // Zoom & Focus HUD buttons
-    $('btn-zoom-in')?.addEventListener('click', () => this.zoomByCenter(this.zoom * 1.3));
-    $('btn-zoom-out')?.addEventListener('click', () => this.zoomByCenter(this.zoom / 1.3));
+    $('btn-zoom-in')?.addEventListener('click', () => this.zoomByCenter(this.zoom * 1.2));
+    $('btn-zoom-out')?.addEventListener('click', () => this.zoomByCenter(this.zoom / 1.2));
     $('btn-zoom-reset')?.addEventListener('click', () => this.resetViewport());
     $('btn-canvas-focus')?.addEventListener('click', () => this.toggleFocusMode());
 
@@ -226,11 +226,17 @@ export class DrawingUI {
       if (e.touches.length >= 2) e.preventDefault();
     }, { passive: false });
 
-    // Desktop mouse wheel zoom anchored directly under the cursor
+    // Desktop mouse wheel zoom anchored directly under the cursor (smooth & deltaY-proportional!)
     stage.addEventListener('wheel', (e) => {
       if (this.state.view !== 'drawing') return;
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 16;
+      else if (e.deltaMode === 2) dy *= 120;
+      dy = Math.max(-120, Math.min(120, dy));
+      // ~7.5% per standard 100px notch; smooth wheels & trackpad pinches scale smoothly without jumping!
+      const speed = e.ctrlKey ? 0.0045 : 0.00072;
+      const factor = Math.exp(-dy * speed);
       this.zoomAt(this.zoom * factor, e.clientX, e.clientY);
     }, { passive: false });
 
