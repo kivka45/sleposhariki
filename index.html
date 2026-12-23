@@ -8,10 +8,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/tokens.css?v=3" />
-  <link rel="stylesheet" href="css/base.css?v=3" />
-  <link rel="stylesheet" href="css/studio.css?v=3" />
-  <link rel="stylesheet" href="css/reveal.css?v=3" />
+  <link rel="stylesheet" href="css/tokens.css?v=4" />
+  <link rel="stylesheet" href="css/base.css?v=4" />
+  <link rel="stylesheet" href="css/studio.css?v=4" />
+  <link rel="stylesheet" href="css/reveal.css?v=4" />
 </head>
 <body>
   <!-- Top Bar -->
@@ -124,7 +124,7 @@
               🔄 Переподключить связь
             </button>
             <details id="lobby-net-diag-wrap" style="margin-top:8px;font-size:11.5px;color:var(--text-muted)">
-              <summary id="lobby-net-diag-summary" style="cursor:pointer;user-select:none">v3 • диагностика связи</summary>
+              <summary id="lobby-net-diag-summary" style="cursor:pointer;user-select:none">v4 • диагностика связи</summary>
               <div id="lobby-net-diag-detail" style="margin-top:6px;padding:8px;border-radius:8px;background:var(--bg-subtle);font-family:var(--font-mono);font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></div>
             </details>
           </div>
@@ -593,12 +593,22 @@
       <!-- Center Canvas Column -->
       <div class="canvas-column">
         <div class="canvas-stage" id="canvas-stage">
-          <canvas id="main-canvas"></canvas>
-          <canvas id="live-canvas"></canvas>
-          <canvas id="hint-canvas" class="hint-hidden"></canvas>
-          <canvas id="grid-canvas"></canvas>
-          <div class="cursors-layer" id="cursors-layer"></div>
+          <div class="canvas-viewport" id="canvas-viewport">
+            <canvas id="main-canvas"></canvas>
+            <canvas id="live-canvas"></canvas>
+            <canvas id="hint-canvas" class="hint-hidden"></canvas>
+            <canvas id="grid-canvas"></canvas>
+            <div class="cursors-layer" id="cursors-layer"></div>
+          </div>
+          <div class="local-brush-cursor hidden" id="local-brush-cursor"></div>
           <div class="hint-indicator-pill hidden" id="hint-indicator-pill">💡 Подсказка ведущего</div>
+          <div class="canvas-zoom-hud" id="canvas-zoom-hud" aria-label="Масштаб и фокус холста">
+            <button type="button" class="zoom-hud-btn" id="btn-zoom-out" title="Уменьшить (-)" disabled>−</button>
+            <button type="button" class="zoom-hud-pct" id="btn-zoom-reset" title="Сбросить масштаб к 100% (0)">100%</button>
+            <button type="button" class="zoom-hud-btn" id="btn-zoom-in" title="Увеличить (+)">+</button>
+            <span class="zoom-hud-sep"></span>
+            <button type="button" class="zoom-hud-btn" id="btn-canvas-focus" title="Фокус на холст / На весь экран (F)">⛶</button>
+          </div>
           <div class="canvas-lock-overlay hidden" id="canvas-lock-overlay">
             <span class="canvas-lock-badge" id="canvas-lock-text">Сейчас ход другого игрока</span>
           </div>
@@ -651,6 +661,11 @@
             <strong id="brush-alpha-val">100%</strong>
           </div>
           <input type="range" class="range-slider" id="slider-brush-alpha" min="15" max="100" value="100" />
+
+          <label class="smooth-toggle-row" title="Сглаживает дрожание руки при рисовании мышкой или пальцем">
+            <span>〰️ Плавная кисть</span>
+            <input type="checkbox" class="switch" id="toggle-brush-smooth" />
+          </label>
 
           <div class="seg hidden" id="shape-fill-toggle" style="width:100%;margin-top:4px">
             <button class="seg-btn active" data-filled="false" style="flex:1">Контур</button>
@@ -908,6 +923,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=3"></script>
+  <script type="module" src="js/main.js?v=4"></script>
 </body>
 </html>

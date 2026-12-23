@@ -434,6 +434,9 @@ export class DrawingEngine {
     this.size = 7;
     this.alpha = 1;
     this.shapeFilled = false;
+    this.smoothing = 0; // 0 = OFF by default (up to 0.85 when enabled)
+    this.zoom = 1;
+    this.panBlocked = false;
 
     this.ops = []; // canonical committed operations
     this.redoStack = []; // local player's undone ops
@@ -442,6 +445,8 @@ export class DrawingEngine {
     this.isDrawing = false;
     this.activeOp = null;
     this.activePointerId = null;
+    this._smoothX = 0;
+    this._smoothY = 0;
     this.opSeq = 0;
 
     this.clearSurface();
@@ -466,6 +471,23 @@ export class DrawingEngine {
   setSize(size) { this.size = Math.max(1, Math.min(72, Number(size) || 6)); }
   setAlpha(alpha) { this.alpha = Math.max(0.1, Math.min(1, Number(alpha) || 1)); }
   setShapeFilled(filled) { this.shapeFilled = !!filled; }
+  setSmoothing(val) { this.smoothing = Math.max(0, Math.min(0.85, Number(val) || 0)); }
+  setZoom(z) { this.zoom = Math.max(1, Math.min(6, Number(z) || 1)); }
+  setPanBlocked(blocked) { this.panBlocked = !!blocked; }
+
+  /**
+   * Cancels an in-progress stroke without committing (e.g. when a 2nd finger lands for pinch-zoom).
+   */
+  cancelActiveStroke() {
+    if (!this.isDrawing) return;
+    if (this.activePointerId !== null) {
+      try { this.liveCanvas.releasePointerCapture(this.activePointerId); } catch {}
+    }
+    this.isDrawing = false;
+    this.activeOp = null;
+    this.activePointerId = null;
+    this._redrawLiveLayer();
+  }
 
   clearSurface() {
     this.ctx.save();
@@ -510,7 +532,7 @@ export class DrawingEngine {
   }
 
   _onPointerDown(ev) {
-    if (!this.enabled) return;
+    if (!this.enabled || this.panBlocked) return;
     if (ev.button !== 0 && ev.pointerType === 'mouse') return;
     ev.preventDefault();
 
@@ -518,15 +540,17 @@ export class DrawingEngine {
     const nx = toNormX(x);
     const ny = toNormY(y);
 
-    // Eyedropper picks color from main canvas
-    if (this.tool === 'eyedropper') {
+    // Eyedropper (explicit tool OR instant Alt+Click on desktop!) picks color from main canvas
+    if (this.tool === 'eyedropper' || (ev.altKey && ev.pointerType !== 'touch')) {
       const px = Math.min(CANVAS_W - 1, Math.max(0, Math.round(x)));
       const py = Math.min(CANVAS_H - 1, Math.max(0, Math.round(y)));
       const d = this.ctx.getImageData(px, py, 1, 1).data;
       const picked = rgbToHex(d[0], d[1], d[2]);
+      const keepTool = ev.altKey && this.tool !== 'eyedropper';
       this.color = picked;
-      this.tool = this.prevDrawTool || 'pen';
-      this.callbacks.onColorPicked?.(picked, this.tool);
+      const nextTool = keepTool ? this.tool : (this.prevDrawTool || 'pen');
+      this.tool = nextTool;
+      this.callbacks.onColorPicked?.(picked, nextTool, keepTool);
       return;
     }
 
@@ -568,6 +592,8 @@ export class DrawingEngine {
         y2: ny,
       };
     } else {
+      this._smoothX = nx;
+      this._smoothY = ny;
       this.activeOp = {
         opId,
         playerId: this.playerId,
@@ -625,20 +651,44 @@ export class DrawingEngine {
       return;
     }
 
-    // Freehand stroke point decimation (ignore sub-pixel micro jitter for silky curves & tiny payload)
+    // Freehand stroke point decimation (adaptive at high zoom) + optional line stabilization
+    let px = nx;
+    let py = ny;
+    if (this.smoothing > 0) {
+      const factor = 1 - this.smoothing * 0.78;
+      this._smoothX += (nx - this._smoothX) * factor;
+      this._smoothY += (ny - this._smoothY) * factor;
+      px = Math.round(this._smoothX);
+      py = Math.round(this._smoothY);
+    }
+
     const pts = this.activeOp.pts;
     const lx = pts[pts.length - 2];
     const ly = pts[pts.length - 1];
-    if (Math.hypot(nx - lx, ny - ly) < 3) return;
+    const minDist = Math.max(1.2, 3 / this.zoom);
+    if (Math.hypot(px - lx, py - ly) < minDist) return;
 
-    pts.push(nx, ny);
+    pts.push(px, py);
     this._redrawLiveLayer();
-    this.callbacks.onLiveStrokePoint?.(this.activeOp, nx, ny);
+    this.callbacks.onLiveStrokePoint?.(this.activeOp, px, py);
   }
 
   _onPointerUp(ev) {
     if (!this.isDrawing || !this.activeOp) return;
     if (this.activePointerId !== null && ev.pointerId !== this.activePointerId) return;
+
+    // If line stabilization was active, gently close the tiny tail gap to the final pointer position
+    if (this.smoothing > 0 && Array.isArray(this.activeOp.pts) && ev.clientX !== undefined) {
+      const { x, y } = this._getCanvasCoords(ev);
+      const fx = toNormX(x);
+      const fy = toNormY(y);
+      const pts = this.activeOp.pts;
+      const lx = pts[pts.length - 2];
+      const ly = pts[pts.length - 1];
+      if (Math.hypot(fx - lx, fy - ly) >= 2 && Math.hypot(fx - lx, fy - ly) < 35) {
+        pts.push(Math.round((lx + fx) / 2), Math.round((ly + fy) / 2));
+      }
+    }
 
     const finished = this.activeOp;
     this.isDrawing = false;

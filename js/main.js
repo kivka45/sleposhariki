@@ -4,16 +4,16 @@
  * Encrypted MQTT Room Sync, Theme Switcher, TTS, and Sound FX.
  */
 
-import { AVATAR_COLORS, createInitialState, saveProfile } from './state.js?v=3';
-import { RoomSync, normalizeRoomCode } from './net/room-sync.js?v=3';
-import { DrawingEngine, CANVAS_W, CANVAS_H, renderOp } from './canvas/engine.js?v=3';
-import { RemoteCursorsLayer } from './canvas/grid-overlay.js?v=3';
-import { LobbyUI, compressUploadedFileTo43, escapeHtml } from './ui/lobby.js?v=3';
-import { DrawingUI } from './ui/drawing-ui.js?v=3';
-import { RevealUI } from './ui/reveal-ui.js?v=3';
-import { pickRandomBuiltinPuzzles } from './puzzles-builtin.js?v=3';
-import { tts } from './ui/tts.js?v=3';
-import { sfx } from './ui/sound.js?v=3';
+import { AVATAR_COLORS, createInitialState, saveProfile } from './state.js?v=4';
+import { RoomSync, normalizeRoomCode } from './net/room-sync.js?v=4';
+import { DrawingEngine, CANVAS_W, CANVAS_H, renderOp } from './canvas/engine.js?v=4';
+import { RemoteCursorsLayer } from './canvas/grid-overlay.js?v=4';
+import { LobbyUI, compressUploadedFileTo43, escapeHtml } from './ui/lobby.js?v=4';
+import { DrawingUI } from './ui/drawing-ui.js?v=4';
+import { RevealUI } from './ui/reveal-ui.js?v=4';
+import { pickRandomBuiltinPuzzles } from './puzzles-builtin.js?v=4';
+import { tts } from './ui/tts.js?v=4';
+import { sfx } from './ui/sound.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 
@@ -133,9 +133,9 @@ const engine = new DrawingEngine({
         roomSync.sendCursor(cursor);
       }
     },
-    onColorPicked: (hex, nextTool) => {
+    onColorPicked: (hex, nextTool, keepTool = false) => {
       drawingUI.selectColor(hex, true);
-      drawingUI.selectTool(nextTool);
+      if (!keepTool) drawingUI.selectTool(nextTool);
       showToast(`Цвет взят: ${hex}`);
     },
     onHistoryChange: (hist) => {
@@ -281,6 +281,7 @@ const actions = {
   broadcastState: () => broadcastHostState(),
   forceReconnect: () => triggerManualReconnect(),
   getNetDiagnostics: () => roomSync.getDiagnostics(),
+  onViewportResized: () => cursorsLayer.repositionAll(),
 
   updateSetting: (key, val) => {
     if (!state.connection.isHost) return;

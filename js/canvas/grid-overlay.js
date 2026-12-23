@@ -3,7 +3,7 @@
  * plus smooth remote player cursors for Shared Canvas mode.
  */
 
-import { CANVAS_W, CANVAS_H } from './engine.js';
+import { CANVAS_W, CANVAS_H } from './engine.js?v=4';
 
 const COLS = ['A', 'B', 'C', 'D'];
 
@@ -79,7 +79,24 @@ export function drawGridOverlay(canvas, mode = '3x3') {
 export class RemoteCursorsLayer {
   constructor(containerEl) {
     this.container = containerEl;
-    this.cursors = new Map(); // playerId -> { el, timeout }
+    this.cursors = new Map(); // playerId -> { el, timeout, x, y }
+    this._onResize = () => this.repositionAll();
+    window.addEventListener('resize', this._onResize);
+  }
+
+  _applyTransform(entry) {
+    if (!this.container || !entry) return;
+    const w = this.container.clientWidth || 1;
+    const h = this.container.clientHeight || 1;
+    const px = (Math.max(0, Math.min(1000, entry.x)) / 1000) * w;
+    const py = (Math.max(0, Math.min(1000, entry.y)) / 1000) * h;
+    entry.el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%) scale(var(--inv-zoom, 1))`;
+  }
+
+  repositionAll() {
+    for (const entry of this.cursors.values()) {
+      this._applyTransform(entry);
+    }
   }
 
   update(playerId, name, badgeColor, cursor) {
@@ -90,14 +107,13 @@ export class RemoteCursorsLayer {
       el.className = 'remote-cursor';
       el.innerHTML = `<span class="remote-cursor-dot"></span><span class="remote-cursor-name"></span>`;
       this.container.appendChild(el);
-      entry = { el, timeout: null };
+      entry = { el, timeout: null, x: cursor.x, y: cursor.y };
       this.cursors.set(playerId, entry);
     }
 
-    const leftPct = Math.max(0, Math.min(100, cursor.x / 10));
-    const topPct = Math.max(0, Math.min(100, cursor.y / 10));
-    entry.el.style.left = `${leftPct}%`;
-    entry.el.style.top = `${topPct}%`;
+    entry.x = cursor.x;
+    entry.y = cursor.y;
+    this._applyTransform(entry);
     entry.el.style.setProperty('--cursor-color', badgeColor || '#4f6ef7');
     entry.el.classList.toggle('is-drawing', !!cursor.drawing);
     entry.el.querySelector('.remote-cursor-name').textContent = name || 'Игрок';
@@ -106,7 +122,7 @@ export class RemoteCursorsLayer {
     clearTimeout(entry.timeout);
     entry.timeout = setTimeout(() => {
       entry.el.style.opacity = '0';
-    }, 3500);
+    }, 5500);
   }
 
   clear() {

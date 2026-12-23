@@ -4,11 +4,12 @@
  * keyboard shortcuts, grid toggle, TTS, timer display, reactions, and cooperative modes.
  */
 
-import { ARTIST_PALETTE_COLOR, ARTIST_PALETTE_BW } from '../state.js';
-import { drawGridOverlay } from '../canvas/grid-overlay.js';
-import { tts } from './tts.js';
-import { sfx } from './sound.js';
-import { escapeHtml } from './lobby.js';
+import { ARTIST_PALETTE_COLOR, ARTIST_PALETTE_BW } from '../state.js?v=4';
+import { CANVAS_W } from '../canvas/engine.js?v=4';
+import { drawGridOverlay } from '../canvas/grid-overlay.js?v=4';
+import { tts } from './tts.js?v=4';
+import { sfx } from './sound.js?v=4';
+import { escapeHtml } from './lobby.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,7 +39,24 @@ export class DrawingUI {
     this.markerAlpha = 0.55;
     this.normalAlpha = 1;
 
+    // Zoom, Pan, Focus, and Pro Brush Cursor state
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this.focusMode = false;
+    this.spaceHeld = false;
+    this.altHeld = false;
+    this.isPanning = false;
+    this.panPointerId = null;
+    this.panStart = null;
+    this.touchPoints = new Map();
+    this.pinchStart = null;
+    this.pointerInsideStage = false;
+    this.lastPointerX = -999;
+    this.lastPointerY = -999;
+
     this._bindEvents();
+    this._bindViewportAndCursor();
     this._bindShortcuts();
   }
 
@@ -69,7 +87,19 @@ export class DrawingUI {
       else this.normalAlpha = val;
       $('brush-alpha-val').textContent = `${pct}%`;
       this._updateBrushPreview();
+      this._syncCursorAppearance();
     });
+
+    // Optional Line Stabilization («Плавная кисть», OFF by default!)
+    $('toggle-brush-smooth')?.addEventListener('change', (e) => {
+      this.engine.setSmoothing(e.target.checked ? 0.62 : 0);
+    });
+
+    // Zoom & Focus HUD buttons
+    $('btn-zoom-in')?.addEventListener('click', () => this.zoomByCenter(this.zoom * 1.3));
+    $('btn-zoom-out')?.addEventListener('click', () => this.zoomByCenter(this.zoom / 1.3));
+    $('btn-zoom-reset')?.addEventListener('click', () => this.resetViewport());
+    $('btn-canvas-focus')?.addEventListener('click', () => this.toggleFocusMode());
 
     // Shape fill toggle
     $('shape-fill-toggle')?.addEventListener('click', (e) => {
@@ -174,10 +204,374 @@ export class DrawingUI {
     });
   }
 
+  // ---- Zoom, Pan, Pinch-to-Zoom (Safari-safe) & Custom Pro Brush Cursor ----
+
+  _bindViewportAndCursor() {
+    const stage = $('canvas-stage');
+    const zoomHud = $('canvas-zoom-hud');
+    if (!stage) return;
+
+    // Prevent HUD taps/clicks from leaking to canvas drawing or showing brush ring
+    zoomHud?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    zoomHud?.addEventListener('pointerenter', () => this._hideLocalCursor());
+
+    // Suppress context menu on canvas so RMB-drag pan works smoothly
+    stage.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Safari iOS native page-pinch protection (Idea #6): keep zoom strictly on canvas!
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach((evName) => {
+      stage.addEventListener(evName, (e) => e.preventDefault(), { passive: false });
+    });
+    stage.addEventListener('touchmove', (e) => {
+      if (e.touches.length >= 2) e.preventDefault();
+    }, { passive: false });
+
+    // Desktop mouse wheel zoom anchored directly under the cursor
+    stage.addEventListener('wheel', (e) => {
+      if (this.state.view !== 'drawing') return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      this.zoomAt(this.zoom * factor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    // Capture-phase pointerdown: handles Space/MMB/RMB desktop pan + 2-finger mobile pinch-to-zoom!
+    stage.addEventListener('pointerdown', (e) => {
+      if (this.state.view !== 'drawing') return;
+      if (e.target.closest('#canvas-zoom-hud')) return;
+
+      if (e.pointerType === 'touch') {
+        this._hideLocalCursor();
+        this.touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.touchPoints.size >= 2) {
+          // 2nd finger landed: cleanly cancel any accidental stray 1-finger tap and begin pinch/pan!
+          this.engine.cancelActiveStroke();
+          this.engine.setPanBlocked(true);
+          this._beginPinch(stage);
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+
+      // Desktop mouse pan: Space + LMB, Middle button, or Right button (when zoomed)
+      const wantPan = this.spaceHeld || e.button === 1 || (e.button === 2 && this.zoom > 1);
+      if (wantPan) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.isPanning = true;
+        this.panPointerId = e.pointerId;
+        this.panStart = { x: e.clientX, y: e.clientY, panX: this.panX, panY: this.panY };
+        this.engine.setPanBlocked(true);
+        stage.classList.add('is-panning');
+        this._hideLocalCursor();
+      }
+    }, true);
+
+    // Move handler for desktop pan, 2-finger pinch/pan, and 0ms GPU custom cursor
+    window.addEventListener('pointermove', (e) => {
+      if (this.state.view !== 'drawing') return;
+
+      // Mobile 2-finger pinch-zoom + pan
+      if (e.pointerType === 'touch' && this.touchPoints.has(e.pointerId)) {
+        this.touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.touchPoints.size >= 2 && this.pinchStart) {
+          const pts = [...this.touchPoints.values()];
+          const rect = stage.getBoundingClientRect();
+          const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+          const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+
+          const nextZoom = Math.max(1, Math.min(5, this.pinchStart.zoom * (dist / this.pinchStart.dist)));
+          const ratio = nextZoom / this.pinchStart.zoom;
+          this.panX = midX - (this.pinchStart.midX - this.pinchStart.panX) * ratio;
+          this.panY = midY - (this.pinchStart.midY - this.pinchStart.panY) * ratio;
+          this.zoom = nextZoom;
+          this.applyViewportTransform();
+        }
+        return;
+      }
+
+      // Desktop mouse pan
+      if (this.isPanning && e.pointerId === this.panPointerId && this.panStart) {
+        this.panX = this.panStart.panX + (e.clientX - this.panStart.x);
+        this.panY = this.panStart.panY + (e.clientY - this.panStart.y);
+        this.applyViewportTransform();
+        return;
+      }
+
+      // Update live custom GPU brush cursor on desktop mouse/pen (works even if pointer started over stage!)
+      if (e.pointerType !== 'touch') {
+        const rect = stage.getBoundingClientRect();
+        const lx = e.clientX - rect.left;
+        const ly = e.clientY - rect.top;
+        const overHud = Boolean(e.target?.closest?.('#canvas-zoom-hud'));
+        const inside = !overHud && rect.width > 0 && lx >= 0 && ly >= 0 && lx <= rect.width && ly <= rect.height;
+        const wasHidden = $('local-brush-cursor')?.classList.contains('hidden');
+        this.pointerInsideStage = inside;
+        if (!inside) {
+          this._hideLocalCursor();
+        } else {
+          this.lastPointerX = lx;
+          this.lastPointerY = ly;
+          if (wasHidden) this._syncCursorAppearance();
+          this._positionLocalCursor(lx, ly);
+        }
+      }
+    });
+
+    const endTouchOrPan = (e) => {
+      if (e.pointerType === 'touch' && this.touchPoints.has(e.pointerId)) {
+        this.touchPoints.delete(e.pointerId);
+        if (this.touchPoints.size < 2) this.pinchStart = null;
+        if (this.touchPoints.size === 0 && !this.spaceHeld && !this.isPanning) {
+          this.engine.setPanBlocked(false);
+        }
+      }
+      if (this.isPanning && e.pointerId === this.panPointerId) {
+        this.isPanning = false;
+        this.panPointerId = null;
+        this.panStart = null;
+        stage.classList.remove('is-panning');
+        if (!this.spaceHeld && this.touchPoints.size < 2) {
+          this.engine.setPanBlocked(false);
+        }
+        if (this.pointerInsideStage && !this.spaceHeld) {
+          this._positionLocalCursor(this.lastPointerX, this.lastPointerY);
+        }
+      }
+    };
+    window.addEventListener('pointerup', endTouchOrPan);
+    window.addEventListener('pointercancel', endTouchOrPan);
+
+    stage.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'touch') return;
+      this.pointerInsideStage = true;
+      const rect = stage.getBoundingClientRect();
+      this.lastPointerX = e.clientX - rect.left;
+      this.lastPointerY = e.clientY - rect.top;
+      this._syncCursorAppearance();
+      this._positionLocalCursor(this.lastPointerX, this.lastPointerY);
+    });
+    stage.addEventListener('pointerleave', () => {
+      this.pointerInsideStage = false;
+      this._hideLocalCursor();
+    });
+
+    // Re-clamp pan & refresh cursor proportions cleanly on window resize
+    window.addEventListener('resize', () => {
+      if (this.state.view === 'drawing') {
+        this.applyViewportTransform();
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      this.spaceHeld = false;
+      this.altHeld = false;
+      this.isPanning = false;
+      this.touchPoints.clear();
+      this.pinchStart = null;
+      this.engine.setPanBlocked(false);
+      stage.classList.remove('is-pan-ready', 'is-panning');
+      this._hideLocalCursor();
+    });
+  }
+
+  _beginPinch(stage) {
+    const pts = [...this.touchPoints.values()];
+    if (pts.length < 2) return;
+    const rect = stage.getBoundingClientRect();
+    this.pinchStart = {
+      dist: Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+      midX: (pts[0].x + pts[1].x) / 2 - rect.left,
+      midY: (pts[0].y + pts[1].y) / 2 - rect.top,
+      zoom: this.zoom,
+      panX: this.panX,
+      panY: this.panY,
+    };
+  }
+
+  zoomAt(nextZoom, clientX, clientY) {
+    const stage = $('canvas-stage');
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const clamped = Math.max(1, Math.min(5, nextZoom));
+    const ratio = clamped / this.zoom;
+    this.panX = sx - (sx - this.panX) * ratio;
+    this.panY = sy - (sy - this.panY) * ratio;
+    this.zoom = clamped;
+    this.applyViewportTransform();
+  }
+
+  zoomByCenter(nextZoom) {
+    const stage = $('canvas-stage');
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    this.zoomAt(nextZoom, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }
+
+  resetViewport() {
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this.applyViewportTransform();
+  }
+
+  applyViewportTransform() {
+    const stage = $('canvas-stage');
+    const vp = $('canvas-viewport');
+    if (!stage || !vp) return;
+
+    if (this.zoom <= 1.005) {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+    } else {
+      const w = stage.clientWidth || 1;
+      const h = stage.clientHeight || 1;
+      const minX = w * (1 - this.zoom);
+      const minY = h * (1 - this.zoom);
+      this.panX = Math.max(minX, Math.min(0, this.panX));
+      this.panY = Math.max(minY, Math.min(0, this.panY));
+    }
+
+    vp.style.transform = `translate3d(${this.panX.toFixed(1)}px, ${this.panY.toFixed(1)}px, 0) scale(${this.zoom.toFixed(4)})`;
+    stage.style.setProperty('--canvas-zoom', this.zoom.toFixed(4));
+    stage.style.setProperty('--inv-zoom', (1 / this.zoom).toFixed(4));
+
+    this.engine.setZoom(this.zoom);
+
+    const pctBtn = $('btn-zoom-reset');
+    if (pctBtn) pctBtn.textContent = `${Math.round(this.zoom * 100)}%`;
+    const outBtn = $('btn-zoom-out');
+    if (outBtn) outBtn.disabled = this.zoom <= 1.01;
+    const inBtn = $('btn-zoom-in');
+    if (inBtn) inBtn.disabled = this.zoom >= 4.99;
+
+    this._syncCursorAppearance();
+    this.actions.onViewportResized?.();
+  }
+
+  toggleFocusMode(forceVal = null) {
+    const next = forceVal === null ? !this.focusMode : !!forceVal;
+    if (next === this.focusMode) return;
+    this.focusMode = next;
+    $('view-drawing')?.classList.toggle('studio-focus-mode', next);
+    document.body.classList.toggle('focus-canvas-active', next);
+    const btn = $('btn-canvas-focus');
+    if (btn) {
+      btn.classList.toggle('active', next);
+      btn.textContent = next ? '✕' : '⛶';
+      btn.title = next ? 'Выйти из режима фокуса (Esc / F)' : 'Фокус на холст / На весь экран (F)';
+    }
+    requestAnimationFrame(() => this.applyViewportTransform());
+  }
+
+  _positionLocalCursor(lx, ly) {
+    const el = $('local-brush-cursor');
+    if (!el) return;
+    if (!this.engine.enabled || this.spaceHeld || this.isPanning || !this.pointerInsideStage) {
+      el.classList.add('hidden');
+      return;
+    }
+    el.classList.remove('hidden');
+    el.style.transform = `translate3d(${lx.toFixed(1)}px, ${ly.toFixed(1)}px, 0)`;
+  }
+
+  _hideLocalCursor() {
+    $('local-brush-cursor')?.classList.add('hidden');
+  }
+
+  _syncCursorAppearance() {
+    const el = $('local-brush-cursor');
+    const live = $('live-canvas');
+    if (!el || !live) return;
+
+    const tool = this.altHeld ? 'eyedropper' : this.engine.tool;
+    const color = this.engine.color || '#181c24';
+
+    if (tool === 'eyedropper') {
+      el.innerHTML = `
+        <div class="lbc-svg-wrap is-tip-bl">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="m2 22 1-1h3l9-9M3 21v-3l9-9m3-3 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="m2 22 1-1h3l9-9M3 21v-3l9-9m3-3 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z" stroke="#181c24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="19" cy="19" r="3.6" fill="${color}" stroke="#ffffff" stroke-width="1.5"/>
+          </svg>
+        </div>
+      `;
+      return;
+    }
+
+    if (tool === 'fill') {
+      el.innerHTML = `
+        <div class="lbc-svg-wrap is-tip-bc">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2.5C12 2.5 6 9.5 6 14a6 6 0 1 0 12 0c0-4.5-6-11.5-6-11.5Z" fill="${color}" stroke="#ffffff" stroke-width="2.2"/>
+            <path d="M12 2.5C12 2.5 6 9.5 6 14a6 6 0 1 0 12 0c0-4.5-6-11.5-6-11.5Z" stroke="#181c24" stroke-width="1.2"/>
+            <circle cx="12" cy="21.2" r="2.1" fill="#4f63ff" stroke="#ffffff" stroke-width="1.3"/>
+          </svg>
+        </div>
+      `;
+      return;
+    }
+
+    if (tool === 'line' || tool === 'oval' || tool === 'rect') {
+      el.innerHTML = `
+        <div class="lbc-svg-wrap is-centered">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2v6M12 16v6M2 12h6M16 12h6" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>
+            <path d="M12 2v6M12 16v6M2 12h6M16 12h6" stroke="#4f63ff" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="12" cy="12" r="2" fill="${color}" stroke="#ffffff" stroke-width="1.2"/>
+          </svg>
+        </div>
+      `;
+      return;
+    }
+
+    // Brush / Eraser live-sized ring (accurately scaled to current canvas & zoom!)
+    const liveW = live.getBoundingClientRect().width || ($('canvas-stage')?.clientWidth || CANVAS_W) * this.zoom;
+    const rawPx = this.engine.size * (liveW / CANVAS_W);
+    const d = Math.max(10, Math.min(260, Math.round(rawPx)));
+    const isEraser = tool === 'eraser';
+    const isSoft = tool === 'soft';
+    const cls = `lbc-ring${isEraser ? ' is-eraser' : ''}${isSoft ? ' is-soft' : ''}`;
+    const dot = isEraser
+      ? ''
+      : `<span class="lbc-center-dot" style="background:${color}"></span>`;
+    el.innerHTML = `<div class="${cls}" style="width:${d}px;height:${d}px">${dot}</div>`;
+  }
+
   _bindShortcuts() {
     window.addEventListener('keydown', (e) => {
       if (this.state.view !== 'drawing') return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+
+      // Spacebar -> Hold to Pan canvas
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!this.spaceHeld) {
+          this.spaceHeld = true;
+          this.engine.setPanBlocked(true);
+          $('canvas-stage')?.classList.add('is-pan-ready');
+          this._hideLocalCursor();
+        }
+        return;
+      }
+
+      // Alt -> Instant Eyedropper cursor indicator (Idea #5)
+      if (e.key === 'Alt' && !this.altHeld) {
+        this.altHeld = true;
+        this._syncCursorAppearance();
+        return;
+      }
+
+      // Esc -> Exit Focus mode
+      if (e.key === 'Escape' && this.focusMode) {
+        this.toggleFocusMode(false);
+        return;
+      }
 
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
@@ -189,6 +583,28 @@ export class DrawingUI {
       if ((e.ctrlKey || e.metaKey) && key === 'y') {
         e.preventDefault();
         this.engine.redo();
+        return;
+      }
+
+      // Zoom shortcuts: +, -, 0 (with or without Ctrl/Cmd)
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        this.zoomByCenter(this.zoom * 1.25);
+        return;
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        this.zoomByCenter(this.zoom / 1.25);
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        this.resetViewport();
+        return;
+      }
+      if ((key === 'f' || e.code === 'KeyF') && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        this.toggleFocusMode();
         return;
       }
 
@@ -205,6 +621,23 @@ export class DrawingUI {
         this.setBrushSize(Math.min(56, this.engine.size + 3));
       }
     });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space' && this.spaceHeld) {
+        this.spaceHeld = false;
+        $('canvas-stage')?.classList.remove('is-pan-ready');
+        if (!this.isPanning && this.touchPoints.size < 2) {
+          this.engine.setPanBlocked(false);
+        }
+        if (this.pointerInsideStage) {
+          this._positionLocalCursor(this.lastPointerX, this.lastPointerY);
+        }
+      }
+      if (e.key === 'Alt' && this.altHeld) {
+        this.altHeld = false;
+        this._syncCursorAppearance();
+      }
+    });
   }
 
   onEnterRound() {
@@ -212,13 +645,18 @@ export class DrawingUI {
     this.historyOpen = false;
     this.lastSpokenKey = '';
     $('draw-step-history')?.classList.add('hidden');
+    this.toggleFocusMode(false);
+    this.resetViewport();
 
-    // Reset sensible defaults per mode
+    // Reset sensible defaults per mode (Smooth brush OFF by default!)
     const isBw = this.state.settings.colorMode === 'bw';
     this.selectTool('pen');
     this.selectColor(isBw ? '#111318' : '#181c24', false);
     this.setBrushSize(7);
     this.engine.setAlpha(1);
+    this.engine.setSmoothing(0);
+    const sm = $('toggle-brush-smooth');
+    if (sm) sm.checked = false;
     $('slider-brush-alpha').value = '100';
     $('brush-alpha-val').textContent = '100%';
 
@@ -233,6 +671,9 @@ export class DrawingUI {
       clearInterval(this.timerInterval);
       this.timerInterval = null;
     }
+    this.toggleFocusMode(false);
+    this.resetViewport();
+    this._hideLocalCursor();
     tts.stop();
   }
 
@@ -265,6 +706,7 @@ export class DrawingUI {
     }
 
     this._updateBrushPreview();
+    this._syncCursorAppearance();
   }
 
   setBrushSize(size) {
@@ -276,6 +718,7 @@ export class DrawingUI {
       b.classList.toggle('active', Number(b.dataset.size) === clamped);
     });
     this._updateBrushPreview();
+    this._syncCursorAppearance();
   }
 
   selectColor(hex, recordRecent = true) {
@@ -289,6 +732,7 @@ export class DrawingUI {
     if (picker && /^#[0-9a-f]{6}$/i.test(hex)) picker.value = hex;
     this._renderPalette();
     this._updateBrushPreview();
+    this._syncCursorAppearance();
   }
 
   _updateBrushPreview() {
@@ -482,6 +926,8 @@ export class DrawingUI {
 
     // Cooperative turn / secret split banner & canvas lock
     const canDraw = isLeaderRound ? true : this.isMyTurnToDraw();
+    $('canvas-stage')?.classList.toggle('is-locked', !canDraw);
+    if (!canDraw) this._hideLocalCursor();
     this.engine.setConfig({
       playerId: me.id,
       stepIndex: idx,

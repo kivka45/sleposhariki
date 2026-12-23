@@ -6,9 +6,9 @@
  * 4. Self-healing Shared Canvas (`opsCount` in heartbeat auto-syncs any missed strokes within 2.5s!)
  */
 
-import { RoomCrypto } from './crypto.js?v=3';
-import { P2PMesh } from './p2p-mesh.js?v=3';
-import { NostrRelay } from './nostr-relay.js?v=3';
+import { RoomCrypto } from './crypto.js?v=4';
+import { P2PMesh } from './p2p-mesh.js?v=4';
+import { NostrRelay } from './nostr-relay.js?v=4';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -421,7 +421,7 @@ export class RoomSync {
 
   getDiagnostics() {
     return {
-      version: 'v3',
+      version: 'v4',
       p2pPeers: this.mesh?.getOpenPeerCount() || 0,
       lastPeerRxAt: this.lastPeerRxAt,
       relay: this.relay?.getDiagnostics() || null,
