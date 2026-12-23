@@ -1,0 +1,231 @@
+/* =========================================================
+   Слепошарики — Guessing, Reveal Gallery, X-Ray, Timelapse
+   ========================================================= */
+
+.guess-card {
+  max-width: 680px;
+  margin: 20px auto;
+  text-align: center;
+}
+.guess-preview {
+  width: 100%;
+  max-width: 440px;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: var(--radius-lg);
+  background: #fff;
+  box-shadow: var(--canvas-shadow);
+  margin: 16px auto;
+  display: block;
+}
+
+/* Reveal Header */
+.reveal-hero {
+  display: grid;
+  grid-template-columns: minmax(260px, 420px) 1fr;
+  gap: 22px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.original-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: #fff;
+  box-shadow: var(--canvas-shadow);
+}
+.original-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.reveal-title-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.reveal-title {
+  margin: 0 0 12px;
+  font-size: clamp(24px, 3.6vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.guesses-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+.guess-pill {
+  padding: 7px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+}
+.guess-pill strong { margin-right: 6px; }
+
+/* Gallery Grid */
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 460px));
+  gap: 18px;
+}
+
+.drawing-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+}
+
+.drawing-card-img-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.drawing-card-img-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.drawing-card-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawing-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vote-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vote-btn {
+  flex: 1;
+  min-width: 125px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all var(--transition);
+}
+.vote-btn:hover { border-color: var(--accent); }
+.vote-btn.voted {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* X-Ray Comparison Stage */
+.xray-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: #fff;
+  box-shadow: var(--canvas-shadow);
+  margin-bottom: 16px;
+}
+.xray-stage img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.xray-overlay {
+  pointer-events: none;
+  transition: opacity 60ms linear;
+}
+
+/* Timelapse Stage */
+.timelapse-stage {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-lg);
+  background: #fff;
+  box-shadow: var(--canvas-shadow);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.timelapse-stage canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.timelapse-caption {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 44px;
+  margin-bottom: 12px;
+}
+
+.timelapse-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.scoreboard-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.score-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 99px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+@media (max-width: 780px) {
+  .reveal-hero { grid-template-columns: 1fr; }
+}

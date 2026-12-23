@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Слепошарики — Рисование вслепую по шагам</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/studio.css" />
+  <link rel="stylesheet" href="css/reveal.css" />
+</head>
+<body>
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand" id="brand-home-btn" style="cursor:pointer" title="На главную">
+      <div class="brand-mark">🎨</div>
+      <span>Слепошарики</span>
+    </div>
+
+    <div class="topbar-center">
+      <div class="pill hidden" id="topbar-room-pill" title="Нажмите, чтобы скопировать код">
+        <span class="status-dot offline" id="topbar-status-dot"></span>
+        <span class="pill-mono" id="topbar-room-code">------</span>
+      </div>
+      <span class="pill hidden" id="topbar-mode-pill"></span>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="btn btn-ghost btn-icon" id="btn-sound-toggle" title="Звуки интерфейса">🔊</button>
+      <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="Переключить светлую/тёмную тему">🌙</button>
+      <button class="btn btn-ghost btn-sm hidden" id="btn-leave-room">Выйти</button>
+    </div>
+  </header>
+
+  <!-- Floating reactions & Toasts -->
+  <div class="reactions-stage" id="reactions-stage"></div>
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <!-- ===================================================
+       VIEW 1: HOME SCREEN
+       =================================================== -->
+  <main id="view-home" class="page-wrap">
+    <section class="hero">
+      <span class="pill pill-accent">Рисование вслепую • 1–4+ игроков • Бесплатно онлайн</span>
+      <h1>Никто не знает, что рисует — пока не дойдёт до финала</h1>
+      <p>
+        Выполняйте пошаговые геометрические инструкции от Gemini на своём или на общем холсте,
+        угадывайте что вышло и сравнивайте шедевры с настоящим фото.
+      </p>
+    </section>
+
+    <!-- Player Profile Card -->
+    <section class="card profile-bar">
+      <div style="display:flex;align-items:center;gap:12px;flex:1;min-width:220px">
+        <div class="player-avatar" id="home-avatar-preview" style="width:42px;height:42px;font-size:16px">И</div>
+        <div class="field" style="flex:1;max-width:260px">
+          <label class="field-label" for="input-player-name">Твоё имя</label>
+          <input class="input" id="input-player-name" maxlength="18" placeholder="Например, Саша" />
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">Цвет игрока</span>
+        <div class="avatar-dots" id="home-avatar-colors"></div>
+      </div>
+    </section>
+
+    <!-- 3 Main Entry Cards -->
+    <section class="home-grid">
+      <div class="card" style="display:flex;flex-direction:column;gap:14px">
+        <div class="card-title">🌐 Создать онлайн-комнату</div>
+        <p style="margin:0;color:var(--text-secondary);font-size:14px;flex:1">
+          Играй с сестрой и друзьями с ПК, планшетов или телефонов. Получишь короткий код и ссылку — регистрация не нужна.
+        </p>
+        <button class="btn btn-primary btn-lg" id="btn-create-online">Создать комнату</button>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:14px">
+        <div class="card-title">🔗 Войти по коду</div>
+        <p style="margin:0;color:var(--text-secondary);font-size:14px">
+          Введи 6-значный код комнаты от друга или просто открой присланную ссылку.
+        </p>
+        <div style="display:flex;gap:8px;margin-top:auto">
+          <input class="input pill-mono" id="input-join-code" maxlength="8" placeholder="E7K4M9" style="text-transform:uppercase;text-align:center;font-size:16px" />
+          <button class="btn btn-primary" id="btn-join-online" style="white-space:nowrap">Войти</button>
+        </div>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:14px">
+        <div class="card-title">✏️ Соло / Локальная проба</div>
+        <p style="margin:0;color:var(--text-secondary);font-size:14px;flex:1">
+          Протестируй кисти, встроенную колоду и слепые паки Gemini в одиночку или играйте на одном экране.
+        </p>
+        <button class="btn btn-lg" id="btn-start-solo">Открыть локально</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================================================
+       VIEW 2: LOBBY & BLIND PACK STUDIO
+       =================================================== -->
+  <section id="view-lobby" class="page-wrap hidden">
+    <div class="lobby-layout">
+      <!-- Left Column: Room Info & Players -->
+      <aside style="display:flex;flex-direction:column;gap:16px">
+        <div class="card" id="lobby-online-card">
+          <div class="card-title">
+            <span>Комната</span>
+            <span class="pill" id="lobby-conn-badge">Локально</span>
+          </div>
+          <div id="lobby-code-block" class="hidden">
+            <div class="room-code-box">
+              <span class="room-code-value" id="lobby-room-code">E7K4M9</span>
+              <button class="btn btn-sm" id="btn-copy-code" title="Скопировать код">Копировать</button>
+            </div>
+            <button class="btn btn-primary" id="btn-copy-link" style="width:100%;margin-top:10px">
+              🔗 Скопировать ссылку-приглашение
+            </button>
+          </div>
+          <p id="lobby-offline-note" style="margin:0;font-size:13.5px;color:var(--text-secondary)">
+            Локальный режим. Хотите играть с разных устройств? Выйдите и создайте онлайн-комнату.
+          </p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Игроки</span>
+            <span class="pill" id="lobby-player-count">1</span>
+          </div>
+          <div class="player-list" id="lobby-player-list"></div>
+        </div>
+
+        <!-- Scoreboard across rounds -->
+        <div class="card hidden" id="lobby-scores-card">
+          <div class="card-title">🏆 Счёт серии</div>
+          <div class="player-list" id="lobby-scores-list"></div>
+        </div>
+      </aside>
+
+      <!-- Right Column: Game Settings & Blind Puzzle Sources -->
+      <div style="display:flex;flex-direction:column;gap:18px">
+        <div class="card">
+          <div class="card-title">
+            <span>⚙️ Настройки раунда</span>
+            <span class="pill hidden" id="guest-settings-note">Настраивает хост</span>
+          </div>
+
+          <div class="settings-grid" id="lobby-settings-controls">
+            <div class="field">
+              <span class="field-label">Режим рисования</span>
+              <div class="seg" data-setting="gameMode">
+                <button class="seg-btn active" data-val="individual">Каждый на своём</button>
+                <button class="seg-btn" data-val="shared">Общий холст</button>
+              </div>
+            </div>
+
+            <div class="field hidden" id="setting-shared-submode-wrap">
+              <span class="field-label">Подрежим общего холста</span>
+              <div class="seg" data-setting="sharedSubMode">
+                <button class="seg-btn active" data-val="all">Все сразу</button>
+                <button class="seg-btn" data-val="relay">Эстафета</button>
+                <button class="seg-btn" data-val="split">Секретные части</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field-label">Палитра</span>
+              <div class="seg" data-setting="colorMode">
+                <button class="seg-btn active" data-val="color">🎨 Цветной</button>
+                <button class="seg-btn" data-val="bw">✒️ Ч/Б силуэты</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field-label">Сетка на холсте</span>
+              <div class="seg" data-setting="gridMode">
+                <button class="seg-btn active" data-val="none">Выкл</button>
+                <button class="seg-btn" data-val="3x3">3×3</button>
+                <button class="seg-btn" data-val="4x4">4×4</button>
+                <button class="seg-btn" data-val="center">Центр</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field-label">Сложность встроенных</span>
+              <div class="seg" data-setting="difficulty">
+                <button class="seg-btn" data-val="easy">Лёгкий</button>
+                <button class="seg-btn active" data-val="medium">Средний</button>
+                <button class="seg-btn" data-val="hard">Сложный</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field-label">Таймер на шаг</span>
+              <div class="seg" data-setting="timerSec">
+                <button class="seg-btn" data-val="0">Без</button>
+                <button class="seg-btn" data-val="30">30с</button>
+                <button class="seg-btn active" data-val="45">45с</button>
+                <button class="seg-btn" data-val="60">60с</button>
+                <button class="seg-btn" data-val="90">90с</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-grid" style="margin-top:14px">
+            <label class="toggle-row">
+              <div>
+                <strong>🔥 Хардкор: без ластика и отмены</strong>
+                <small>Каждая кривая линия остаётся навсегда</small>
+              </div>
+              <input type="checkbox" class="switch" id="toggle-hardcore" />
+            </label>
+            <label class="toggle-row">
+              <div>
+                <strong>🤔 Фаза «Угадай, что вышло»</strong>
+                <small>Пишем догадки перед раскрытием оригинала</small>
+              </div>
+              <input type="checkbox" class="switch" id="toggle-guess-phase" checked />
+            </label>
+            <div class="toggle-row" style="cursor:default">
+              <div style="flex:1">
+                <strong>🎙️ Озвучка VoiceStudio</strong>
+                <small id="lobby-tts-summary">Не настроено • <button type="button" class="btn btn-ghost btn-sm" id="btn-open-tts-modal" style="height:24px;padding:0 8px;color:var(--accent)">Настроить</button></small>
+              </div>
+              <input type="checkbox" class="switch" id="toggle-tts" checked />
+            </div>
+          </div>
+        </div>
+
+        <!-- Host Puzzle Source Studio (100% Spoiler-Free) -->
+        <div class="card" id="lobby-source-card">
+          <div class="card-title">
+            <span>🔒 Источник слепых картинок (0% спойлеров)</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm" id="btn-import-pack" title="Загрузить сохранённый .json пак">Импорт пака</button>
+              <button class="btn btn-sm" id="btn-export-pack" title="Сохранить очередь в .json файл">Экспорт пака</button>
+              <input type="file" id="input-import-pack" accept=".json,application/json" class="hidden" />
+            </div>
+          </div>
+
+          <div class="source-tabs" id="source-tabs">
+            <button class="source-tab active" data-source="builtin">
+              <strong>🎲 Встроенная колода</strong>
+              <span>14 настоящих фото, готово сразу</span>
+            </button>
+            <button class="source-tab" data-source="pdf">
+              <strong>📄 Слепой PDF-пак + Gemini</strong>
+              <span>Настоящие случайные фото, 0 спойлеров</span>
+            </button>
+            <button class="source-tab" data-source="svg">
+              <strong>✨ Быстрый Gemini без файлов</strong>
+              <span>Gemini сам придумывает + SVG-эталон</span>
+            </button>
+            <button class="source-tab" data-source="leader">
+              <strong>👑 Режим Ведущего</strong>
+              <span>Один диктует и рисует подсказки, остальные рисуют</span>
+            </button>
+          </div>
+
+          <!-- Source Panel 1: Built-in Deck -->
+          <div id="source-panel-builtin" class="blind-step-box">
+            <p style="margin:0;font-size:13.5px;color:var(--text-secondary)">
+              В колоде 14 настоящих фотографий со свободными, абстрактными шагами из простых фигур (и для ч/б, и для цветного режима).
+              Никто не узнает, какая картинка выпала, до самого финала!
+            </p>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+              <button class="btn btn-primary" id="btn-add-builtin-one">+ Добавить 1 случайный раунд</button>
+              <button class="btn" id="btn-add-builtin-three">+ Набор из 3 раундов</button>
+              <span class="pill" id="builtin-remaining-pill">Доступно: 14</span>
+            </div>
+          </div>
+
+          <!-- Source Panel 2: Blind Real-Photo PDF Pack + Gemini -->
+          <div id="source-panel-pdf" class="blind-step-box hidden">
+            <div style="display:flex;gap:10px;align-items:flex-start">
+              <span class="step-num-badge">1</span>
+              <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+                <strong style="font-size:14px">Собери PDF с настоящими фото вслепую (обложка с замком спрячет превью!)</strong>
+                <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+                  <div class="field" style="width:110px">
+                    <label class="field-label" for="pdf-photo-count">Кол-во фото</label>
+                    <select class="select" id="pdf-photo-count">
+                      <option value="1">1 фото</option>
+                      <option value="3" selected>3 фото</option>
+                      <option value="5">5 фото</option>
+                      <option value="8">8 фото</option>
+                    </select>
+                  </div>
+                  <div class="field" style="min-width:170px;flex:1">
+                    <label class="field-label" for="pdf-category">Категория (Wikimedia)</label>
+                    <select class="select" id="pdf-category"></select>
+                  </div>
+                  <div class="field" style="width:120px">
+                    <label class="field-label" for="pdf-steps-count">Шагов на фото</label>
+                    <select class="select" id="pdf-steps-count">
+                      <option value="6">6 шагов</option>
+                      <option value="8" selected>8 шагов</option>
+                      <option value="10">10 шагов</option>
+                      <option value="12">12 шагов</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+                  <button class="btn btn-primary" id="btn-build-pdf-wiki">🔒 Скачать PDF из интернета + промпт</button>
+                  <button class="btn" id="btn-build-pdf-local">📁 Выбрать фото с ПК вслепую</button>
+                  <input type="file" id="input-blind-local-files" accept="image/*" multiple class="hidden" />
+                  <button class="btn btn-sm hidden" id="btn-recopy-pdf-prompt">Скопировать промпт ещё раз</button>
+                </div>
+                <div id="pdf-status-line" style="font-size:13px;color:var(--text-secondary)"></div>
+              </div>
+            </div>
+
+            <div style="height:1px;background:var(--border)"></div>
+
+            <div style="display:flex;gap:10px;align-items:flex-start">
+              <span class="step-num-badge">2</span>
+              <div style="flex:1;display:flex;flex-direction:column;gap:8px">
+                <strong style="font-size:14px">Закинь PDF и промпт в чат Gemini → вставь его JSON-ответ сюда</strong>
+                <textarea class="textarea" id="input-gemini-pdf-json" placeholder="Вставь сюда блок JSON, который выдаст Gemini (названия внутри зашифрованы — не подсматривай 😉)..."></textarea>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <button class="btn btn-success" id="btn-parse-pdf-json">✅ Склеить с фото и добавить в очередь</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Source Panel 3: Quick Blind Gemini SVG Mode -->
+          <div id="source-panel-svg" class="blind-step-box hidden">
+            <div style="display:flex;gap:10px;align-items:flex-start">
+              <span class="step-num-badge">1</span>
+              <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+                <strong style="font-size:14px">Gemini сам придумывает сюжеты, пишет шаги и прячет SVG-эталон в коде</strong>
+                <div style="display:flex;flex-wrap:wrap;gap:10px">
+                  <div class="field" style="width:120px">
+                    <label class="field-label" for="svg-rounds-count">Раундов</label>
+                    <select class="select" id="svg-rounds-count">
+                      <option value="1">1 раунд</option>
+                      <option value="3" selected>3 раунда</option>
+                      <option value="5">5 раундов</option>
+                    </select>
+                  </div>
+                  <div class="field" style="width:120px">
+                    <label class="field-label" for="svg-steps-count">Шагов</label>
+                    <select class="select" id="svg-steps-count">
+                      <option value="6">6 шагов</option>
+                      <option value="8" selected>8 шагов</option>
+                      <option value="10">10 шагов</option>
+                    </select>
+                  </div>
+                  <div class="field" style="flex:1;min-width:180px">
+                    <label class="field-label" for="svg-topic">Тема (необязательно)</label>
+                    <input class="input" id="svg-topic" placeholder="Случайная (животные, еда, космос...)" />
+                  </div>
+                </div>
+                <div>
+                  <button class="btn btn-primary" id="btn-copy-svg-prompt">📋 Скопировать слепой промпт для Gemini</button>
+                </div>
+              </div>
+            </div>
+
+            <div style="height:1px;background:var(--border)"></div>
+
+            <div style="display:flex;gap:10px;align-items:flex-start">
+              <span class="step-num-badge">2</span>
+              <div style="flex:1;display:flex;flex-direction:column;gap:8px">
+                <strong style="font-size:14px">Вставь ответ Gemini (блок JSON)</strong>
+                <textarea class="textarea" id="input-gemini-svg-json" placeholder="Вставь сюда JSON-ответ от Gemini..."></textarea>
+                <div>
+                  <button class="btn btn-success" id="btn-parse-svg-json">✅ Добавить в очередь вслепую</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Source Panel 4: Live Leader Mode -->
+          <div id="source-panel-leader" class="blind-step-box hidden">
+            <p style="margin:0;font-size:13.5px;color:var(--text-secondary)">
+              <strong>Живой ведущий</strong> видит загаданную картинку и объясняет (голосом или текстом), что рисовать.
+              Он может в любой момент <strong>подглядывать за рисунками других</strong>, рисовать на своём холсте или
+              <strong>рисовать полупрозрачные подсказки</strong> прямо поверх холста игроков!
+            </p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+              <div class="field" style="min-width:190px;flex:1">
+                <label class="field-label" for="select-leader-player">Кто будет Ведущим</label>
+                <select class="select" id="select-leader-player"></select>
+              </div>
+              <div class="field" style="min-width:210px;flex:1">
+                <label class="field-label" for="select-leader-ref-mode">Картинка для Ведущего</label>
+                <select class="select" id="select-leader-ref-mode">
+                  <option value="builtin">🎲 Случайная из колоды (видит только Ведущий)</option>
+                  <option value="upload">📁 Ведущий загрузит своё фото</option>
+                  <option value="free">🎨 Без фото (Ведущий придумает сам)</option>
+                </select>
+              </div>
+            </div>
+            <div id="leader-lobby-upload-row" class="hidden" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+              <button type="button" class="btn btn-sm" id="btn-leader-lobby-file">📁 Выбрать фото с ПК</button>
+              <input type="file" id="input-leader-lobby-file" accept="image/*" class="hidden" />
+              <input class="input" id="input-leader-lobby-title" placeholder="Название-разгадка (необязательно)" style="flex:1;min-width:180px" />
+              <span id="leader-lobby-file-status" style="font-size:12.5px;color:var(--text-secondary)"></span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+              <button type="button" class="btn btn-primary" id="btn-start-leader-round">👑 Начать раунд с Ведущим!</button>
+            </div>
+          </div>
+
+          <!-- Pre-generation VoiceStudio bar (always optional — can add WITHOUT voice!) -->
+          <div class="toggle-row" style="margin-top:14px;background:var(--bg-subtle)">
+            <div style="flex:1">
+              <strong>🎙️ Сразу озвучить в VoiceStudio при добавлении раундов</strong>
+              <small>Озвучка подготовится заранее (0 сек ожидания в игре). Выключи — и раунды добавятся без озвучки.</small>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <button type="button" class="btn btn-sm" id="btn-source-tts-config">⚙️ Голос</button>
+              <input type="checkbox" class="switch" id="toggle-auto-pregen" />
+            </div>
+          </div>
+
+          <!-- Spoiler-free Pre-generation Progress Bar -->
+          <div id="tts-pregen-box" class="blind-step-box hidden" style="margin-top:10px;border-color:var(--accent)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <strong id="tts-pregen-status" style="font-size:13.5px">🎙️ Озвучиваем шаги в VoiceStudio...</strong>
+              <button type="button" class="btn btn-sm btn-danger" id="btn-cancel-pregen">Остановить</button>
+            </div>
+            <div style="height:8px;border-radius:99px;background:var(--border);overflow:hidden">
+              <div id="tts-pregen-fill" style="height:100%;width:0%;background:var(--accent);transition:width 180ms ease"></div>
+            </div>
+          </div>
+
+          <!-- Blind Queue -->
+          <div style="margin-top:14px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+              <span class="field-label">Очередь засекреченных раундов (<span id="queue-count-num">0</span>)</span>
+              <div style="display:flex;gap:6px">
+                <button class="btn btn-sm hidden" id="btn-voice-all-queue" title="Заранее озвучить все неозвученные раунды в очереди через VoiceStudio">🎙️ Озвучить очередь</button>
+                <button class="btn btn-ghost btn-sm hidden" id="btn-clear-queue">Очистить</button>
+              </div>
+            </div>
+            <div class="queue-list" id="lobby-queue-list"></div>
+          </div>
+        </div>
+
+        <!-- Start Game CTA -->
+        <div style="display:flex;justify-content:flex-end;align-items:center;gap:12px">
+          <span id="lobby-wait-host-msg" class="hidden" style="color:var(--text-secondary);font-size:14px">
+            ⏳ Ждём, пока хост запустит раунд...
+          </span>
+          <button class="btn btn-primary btn-lg" id="btn-start-round" style="min-width:230px">
+            🚀 Начать раунд!
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================
+       VIEW 3: PRO DRAWING STUDIO
+       =================================================== -->
+  <section id="view-drawing" class="studio-shell hidden">
+    <!-- Step Banner -->
+    <div class="step-banner">
+      <div class="step-meta">
+        <span class="step-counter" id="draw-step-counter">ШАГ 1 / 8</span>
+        <div class="step-dots" id="draw-step-dots"></div>
+      </div>
+
+      <div class="step-body">
+        <p class="step-text" id="draw-step-text">Загружаем инструкцию...</p>
+        <div class="step-subbar" id="draw-step-subbar">
+          <button class="btn btn-ghost btn-sm" id="btn-speak-step" title="Озвучить текущий шаг">🗣️ Озвучить</button>
+          <button class="btn btn-ghost btn-sm" id="btn-studio-tts-settings" title="Выбрать голос / подключить VoiceStudio">🎙️ Голос</button>
+          <button class="btn btn-ghost btn-sm" id="btn-toggle-history">📜 Прошлые шаги</button>
+          <div id="draw-step-colors" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+        </div>
+        <div class="history-list hidden" id="draw-step-history"></div>
+      </div>
+
+      <div class="step-actions">
+        <div class="timer-badge" id="draw-timer">--</div>
+        <button class="btn btn-success btn-lg" id="btn-step-ready">✓ Готово</button>
+      </div>
+    </div>
+
+    <!-- Optional Cooperative Submode Banner -->
+    <div class="turn-banner hidden" id="draw-turn-banner">
+      <span id="draw-turn-text"></span>
+      <span class="pill" id="draw-turn-badge"></span>
+    </div>
+
+    <!-- Live Leader Control Dock (visible ONLY to the Leader in Leader Mode!) -->
+    <div class="leader-dock hidden" id="leader-dock">
+      <div class="leader-dock-top">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="pill pill-accent">👑 Ты — Ведущий</span>
+          <div class="seg" id="leader-canvas-mode-seg">
+            <button class="seg-btn active" data-lmode="hint">💡 Рисовать подсказки игрокам</button>
+            <button class="seg-btn" data-lmode="personal">✏️ Рисовать свой рисунок</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="btn-leader-peek" title="Вживую посмотреть, что сейчас рисуют игроки">👀 Смотреть игроков</button>
+          <button class="btn btn-sm" id="btn-leader-toggle-hint" title="Показать или скрыть нарисованную подсказку у игроков">👁️ Подсказка: ВКЛ</button>
+          <button class="btn btn-sm" id="btn-leader-flash-hint" title="Показать подсказку игрокам на 4 секунды и скрыть">✨ Мигнуть 4с</button>
+          <button class="btn btn-sm btn-danger" id="btn-leader-clear-hint" title="Стереть подсказку у игроков">🧹 Стереть подсказку</button>
+          <button class="btn btn-sm btn-success" id="btn-leader-finish">🏁 Завершить и раскрыть</button>
+        </div>
+      </div>
+
+      <div class="leader-dock-main">
+        <div class="leader-ref-thumb" id="leader-ref-thumb" title="Нажми, чтобы увеличить секретную картинку">
+          <span id="leader-ref-placeholder">Без фото</span>
+          <img id="leader-ref-img" class="hidden" alt="Секретный референс" />
+        </div>
+
+        <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong id="leader-ref-title-label" style="font-size:14px">Загадка ведущего</strong>
+            <button class="btn btn-ghost btn-sm" id="btn-leader-live-upload" style="height:26px;padding:0 8px">📁 Загрузить фото</button>
+            <button class="btn btn-ghost btn-sm" id="btn-leader-live-random" style="height:26px;padding:0 8px">🎲 Случайное фото</button>
+            <input type="file" id="input-leader-live-file" accept="image/*" class="hidden" />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input class="input" id="input-leader-step" placeholder="Напиши указание игрокам (или просто диктуй голосом)..." style="flex:1;min-width:200px" />
+            <button class="btn btn-primary btn-sm" id="btn-leader-send-step" style="height:40px">Отправить шаг →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main 3-Column Studio Workspace -->
+    <div class="studio-workspace">
+      <!-- Left Vertical Tool Rail -->
+      <aside class="tools-rail" id="tools-rail" aria-label="Инструменты рисования">
+        <button class="tool-btn active" data-tool="pen" title="Ручка (B) — гладкая живая линия">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/></svg>
+          <span>Ручка</span>
+        </button>
+        <button class="tool-btn" data-tool="marker" title="Маркер (M) — ровная полупрозрачная заливка штрихом">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+          <span>Маркер</span>
+        </button>
+        <button class="tool-btn" data-tool="soft" title="Мягкая кисть (S) — растушёвка и тени">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Мягкая</span>
+        </button>
+        <button class="tool-btn" data-tool="pencil" title="Карандаш (P) — графитовая текстура">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+          <span>Графит</span>
+        </button>
+
+        <div class="tool-divider"></div>
+
+        <button class="tool-btn" data-tool="fill" title="Умная заливка (G)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
+          <span>Заливка</span>
+        </button>
+        <button class="tool-btn" data-tool="line" title="Прямая линия (L, Shift — 45°)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><line x1="5" y1="19" x2="19" y2="5"/></svg>
+          <span>Линия</span>
+        </button>
+        <button class="tool-btn" data-tool="oval" title="Овал / круг (O, Shift — круг)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="12" rx="8" ry="6"/></svg>
+          <span>Овал</span>
+        </button>
+        <button class="tool-btn" data-tool="rect" title="Прямоугольник (R, Shift — квадрат)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg>
+          <span>Фигура</span>
+        </button>
+
+        <div class="tool-divider"></div>
+
+        <button class="tool-btn" data-tool="eyedropper" title="Пипетка (I) — взять цвет с холста">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+          <span>Пипетка</span>
+        </button>
+        <button class="tool-btn" data-tool="eraser" id="tool-btn-eraser" title="Ластик (E)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+          <span>Ластик</span>
+        </button>
+      </aside>
+
+      <!-- Center Canvas Column -->
+      <div class="canvas-column">
+        <div class="canvas-stage" id="canvas-stage">
+          <canvas id="main-canvas"></canvas>
+          <canvas id="live-canvas"></canvas>
+          <canvas id="hint-canvas" class="hint-hidden"></canvas>
+          <canvas id="grid-canvas"></canvas>
+          <div class="cursors-layer" id="cursors-layer"></div>
+          <div class="hint-indicator-pill hidden" id="hint-indicator-pill">💡 Подсказка ведущего</div>
+          <div class="canvas-lock-overlay hidden" id="canvas-lock-overlay">
+            <span class="canvas-lock-badge" id="canvas-lock-text">Сейчас ход другого игрока</span>
+          </div>
+        </div>
+
+        <div class="canvas-footer">
+          <div class="players-ready-strip" id="draw-players-strip"></div>
+
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="reaction-bar" id="draw-reaction-bar">
+              <button class="reaction-btn" data-emoji="😂">😂</button>
+              <button class="reaction-btn" data-emoji="🔥">🔥</button>
+              <button class="reaction-btn" data-emoji="😱">😱</button>
+              <button class="reaction-btn" data-emoji="🤔">🤔</button>
+              <button class="reaction-btn" data-emoji="👏">👏</button>
+              <button class="reaction-btn" data-emoji="💀">💀</button>
+            </div>
+            <button class="btn btn-sm hidden" id="btn-host-force-next" title="Принудительно перейти к следующему шагу (Хост)">
+              Пропустить шаг →
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Artist Inspector: Size, Opacity, Shape Mode, Colors, Grid, History -->
+      <aside class="inspector-panel">
+        <div class="insp-section">
+          <div class="insp-head">
+            <span>Кисть</span>
+            <span id="insp-tool-label">Ручка</span>
+          </div>
+          <div class="brush-preview-box">
+            <div class="brush-preview-dot" id="brush-preview-dot"></div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-secondary)">
+            <span>Размер</span>
+            <strong id="brush-size-val">7 px</strong>
+          </div>
+          <input type="range" class="range-slider" id="slider-brush-size" min="1" max="56" value="7" />
+          <div class="size-presets" id="size-presets">
+            <button class="size-preset-btn" data-size="3"><i style="width:4px;height:4px"></i></button>
+            <button class="size-preset-btn active" data-size="7"><i style="width:8px;height:8px"></i></button>
+            <button class="size-preset-btn" data-size="16"><i style="width:13px;height:13px"></i></button>
+            <button class="size-preset-btn" data-size="30"><i style="width:18px;height:18px"></i></button>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-secondary);margin-top:4px">
+            <span>Непрозрачность</span>
+            <strong id="brush-alpha-val">100%</strong>
+          </div>
+          <input type="range" class="range-slider" id="slider-brush-alpha" min="15" max="100" value="100" />
+
+          <div class="seg hidden" id="shape-fill-toggle" style="width:100%;margin-top:4px">
+            <button class="seg-btn active" data-filled="false" style="flex:1">Контур</button>
+            <button class="seg-btn" data-filled="true" style="flex:1">Залитая</button>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-head">
+            <span>Палитра</span>
+            <span id="insp-palette-mode-badge">Цвет</span>
+          </div>
+          <div class="palette-grid" id="artist-palette-grid"></div>
+
+          <div class="color-custom-row" id="custom-color-row">
+            <label class="color-wheel-wrap" title="Выбрать любой цвет">
+              <input type="color" id="input-custom-color" value="#4f63ff" />
+            </label>
+            <div class="recent-colors" id="recent-colors-strip"></div>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-head">
+            <span>Сетка и действия</span>
+          </div>
+          <div class="seg" id="studio-grid-seg" style="width:100%">
+            <button class="seg-btn active" data-grid="none" style="flex:1;padding:5px">Нет</button>
+            <button class="seg-btn" data-grid="3x3" style="flex:1;padding:5px">3×3</button>
+            <button class="seg-btn" data-grid="4x4" style="flex:1;padding:5px">4×4</button>
+            <button class="seg-btn" data-grid="center" style="flex:1;padding:5px">+</button>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
+            <button class="btn btn-sm" id="btn-undo" title="Отменить (Ctrl+Z)">↶ Отмена</button>
+            <button class="btn btn-sm" id="btn-redo" title="Повторить (Ctrl+Y)">↷ Вернуть</button>
+          </div>
+          <button class="btn btn-sm btn-danger" id="btn-clear-canvas">🗑 Очистить холст</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================
+       VIEW 4: GUESS PHASE
+       =================================================== -->
+  <section id="view-guessing" class="page-wrap hidden">
+    <div class="card guess-card">
+      <span class="pill pill-accent">Последний штрих перед разгадкой!</span>
+      <h2 style="margin:12px 0 6px">Как думаешь, что вы сейчас нарисовали? 🤔</h2>
+      <p style="margin:0;color:var(--text-secondary);font-size:14px">
+        Напиши свою версию — через мгновение мы раскроем настоящее фото и все догадки!
+      </p>
+      <img class="guess-preview" id="guess-my-preview" alt="Твой рисунок" />
+      <div style="display:flex;gap:8px;max-width:460px;margin:0 auto">
+        <input class="input" id="input-my-guess" maxlength="60" placeholder="Например: кот в скафандре..." />
+        <button class="btn btn-primary" id="btn-submit-guess">Отправить</button>
+      </div>
+      <div class="players-ready-strip" id="guess-status-strip" style="justify-content:center;margin-top:16px"></div>
+      <div style="margin-top:14px">
+        <button class="btn btn-success hidden" id="btn-host-reveal-now">🎉 Раскрыть оригинал сейчас!</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================
+       VIEW 5: REVEAL GALLERY & COMPARISON
+       =================================================== -->
+  <section id="view-reveal" class="page-wrap hidden">
+    <div class="card reveal-hero">
+      <div class="original-frame">
+        <img id="reveal-original-img" alt="Оригинал" />
+      </div>
+      <div>
+        <span class="reveal-title-tag">🎉 Разгадка раунда</span>
+        <h2 class="reveal-title" id="reveal-title-text">...</h2>
+
+        <div id="reveal-guesses-wrap" class="hidden">
+          <div class="field-label">Что думали игроки:</div>
+          <div class="guesses-grid" id="reveal-guesses-list"></div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px">
+          <button class="btn btn-primary" id="btn-download-collage">📸 Скачать коллаж (PNG)</button>
+          <button class="btn" id="btn-reveal-steps-review">📜 Посмотреть все шаги</button>
+          <button class="btn btn-success hidden" id="btn-next-round">▶ Следующий раунд</button>
+          <button class="btn hidden" id="btn-back-lobby">⚙️ В лобби</button>
+        </div>
+
+        <div class="scoreboard-strip" id="reveal-scoreboard"></div>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+      <h3 style="margin:0;font-size:18px" id="reveal-gallery-heading">Рисунки игроков</h3>
+      <div class="reaction-bar" id="reveal-reaction-bar">
+        <button class="reaction-btn" data-emoji="😂">😂</button>
+        <button class="reaction-btn" data-emoji="🔥">🔥</button>
+        <button class="reaction-btn" data-emoji="🏆">🏆</button>
+        <button class="reaction-btn" data-emoji="🤯">🤯</button>
+        <button class="reaction-btn" data-emoji="❤️">❤️</button>
+      </div>
+    </div>
+
+    <div class="gallery-grid" id="reveal-gallery-grid"></div>
+  </section>
+
+  <!-- ===================================================
+       MODALS: X-RAY COMPARISON, TIMELAPSE, STEPS REVIEW
+       =================================================== -->
+  <div class="modal-backdrop hidden" id="modal-xray">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="xray-modal-title">🔬 Рентген-сравнение</h3>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-xray">✕</button>
+      </div>
+      <div class="xray-stage">
+        <img id="xray-drawing-img" alt="Рисунок" />
+        <img id="xray-original-img" class="xray-overlay" alt="Оригинал" style="opacity:0.45" />
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <span style="font-size:13px;font-weight:600">Рисунок</span>
+        <input type="range" class="range-slider" id="slider-xray-opacity" min="0" max="100" value="45" style="flex:1" />
+        <span style="font-size:13px;font-weight:600">Оригинал (<span id="xray-pct">45%</span>)</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modal-timelapse">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="timelapse-modal-title">🎬 Таймлапс рисования</h3>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-timelapse">✕</button>
+      </div>
+      <div class="timelapse-stage">
+        <canvas id="timelapse-canvas"></canvas>
+      </div>
+      <div class="timelapse-caption" id="timelapse-caption">Нажмите «Старт», чтобы посмотреть пошаговый повтор</div>
+      <div class="timelapse-controls">
+        <button class="btn btn-primary btn-sm" id="btn-tl-play">▶ Старт</button>
+        <input type="range" class="range-slider" id="slider-tl-scrub" min="0" max="100" value="0" style="flex:1;min-width:140px" />
+        <div class="seg" id="tl-speed-seg">
+          <button class="seg-btn" data-speed="1">1×</button>
+          <button class="seg-btn active" data-speed="2">2×</button>
+          <button class="seg-btn" data-speed="4">4×</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modal-steps-review">
+    <div class="modal-card" style="max-width:640px">
+      <div class="modal-head">
+        <h3>📜 Все шаги этого раунда</h3>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-steps-review">✕</button>
+      </div>
+      <ol id="steps-review-list" style="display:flex;flex-direction:column;gap:10px;padding-left:20px;margin:0"></ol>
+    </div>
+  </div>
+
+  <!-- Live Leader Peek Modal (watch what players are drawing!) -->
+  <div class="modal-backdrop hidden" id="modal-leader-peek">
+    <div class="modal-card" style="max-width:960px">
+      <div class="modal-head">
+        <h3>👀 Что сейчас рисуют игроки (прямой эфир)</h3>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-leader-peek">✕</button>
+      </div>
+      <div class="peek-grid" id="leader-peek-grid">
+        <div style="color:var(--text-muted);font-size:14px">Ждём превью от игроков...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Leader Reference Fullsize Preview Modal -->
+  <div class="modal-backdrop hidden" id="modal-leader-ref">
+    <div class="modal-card" style="max-width:740px">
+      <div class="modal-head">
+        <h3 id="leader-ref-modal-title">👑 Секретная картинка (только для Ведущего)</h3>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-leader-ref">✕</button>
+      </div>
+      <img id="leader-ref-modal-img" alt="Оригинал" style="width:100%;border-radius:14px;display:block" />
+    </div>
+  </div>
+
+  <!-- VoiceStudio Settings Modal (VoiceStudio ONLY — no robotic browser voices!) -->
+  <div class="modal-backdrop hidden" id="modal-tts">
+    <div class="modal-card" style="max-width:560px">
+      <div class="modal-head">
+        <h3>🎙️ Настройка VoiceStudio</h3>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-tts">✕</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="blind-step-box">
+          <p style="margin:0;font-size:13px;color:var(--text-secondary)">
+            Озвучка работает напрямую через твой локальный <strong>VoiceStudio</strong>.
+            Включи «Сразу озвучить при добавлении», чтобы шаги генерировались заранее вместе с паком — тогда в самой игре звук воспроизводится <strong>мгновенно</strong>!
+          </p>
+          <div style="display:grid;grid-template-columns:1fr 140px;gap:8px">
+            <div class="field">
+              <label class="field-label" for="input-vs-url">Адрес VoiceStudio</label>
+              <input class="input pill-mono" id="input-vs-url" value="http://127.0.0.1:3900" placeholder="http://127.0.0.1:3900" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="input-vs-model">Модель</label>
+              <input class="input pill-mono" id="input-vs-model" value="omnivoice" placeholder="omnivoice" />
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button class="btn btn-primary btn-sm" id="btn-vs-connect">🔄 Подключить и загрузить голоса</button>
+            <span id="vs-connect-status" style="font-size:12.5px;color:var(--text-secondary)"></span>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="select-vs-voice">Твой голос из VoiceStudio</label>
+            <select class="select" id="select-vs-voice">
+              <option value="">Нажми «Подключить и загрузить голоса»...</option>
+            </select>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="field">
+              <label class="field-label" for="input-vs-custom-voice">Или имя/ID голоса вручную</label>
+              <input class="input" id="input-vs-custom-voice" placeholder="например, мой-голос" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="input-vs-apikey">API ключ / PIN (если задан)</label>
+              <input class="input" id="input-vs-apikey" type="password" placeholder="необязательно" />
+            </div>
+          </div>
+
+          <label class="toggle-row" style="background:var(--surface)">
+            <div>
+              <strong>📡 Транслировать готовый звук друзьям</strong>
+              <small>Хост проигрывает готовое аудио из VoiceStudio — все в комнате слышат тот же голос</small>
+            </div>
+            <input type="checkbox" class="switch" id="toggle-vs-share" checked />
+          </label>
+        </div>
+
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-secondary)">
+            <span>Скорость речи</span>
+            <strong id="tts-rate-val">1.0×</strong>
+          </div>
+          <input type="range" class="range-slider" id="slider-tts-rate" min="75" max="135" value="100" />
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:4px">
+          <button class="btn" id="btn-tts-test">▶ Проверить голос</button>
+          <button class="btn btn-primary" data-close-modal="modal-tts">Готово</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

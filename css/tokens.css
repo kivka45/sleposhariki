@@ -1,0 +1,81 @@
+/* =========================================================
+   Слепошарики — Minimalist Modern Design Tokens (Light & Dark)
+   ========================================================= */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f7fb;
+  --bg-subtle: #edf0f7;
+  --surface: #ffffff;
+  --surface-hover: #f3f5fa;
+  --surface-elevated: #ffffff;
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.17);
+
+  --text: #111827;
+  --text-secondary: #525b6c;
+  --text-muted: #848e9f;
+
+  --accent: #4f63ff;
+  --accent-hover: #3d51f0;
+  --accent-soft: rgba(79, 99, 255, 0.11);
+  --accent-text: #ffffff;
+
+  --success: #16a36b;
+  --success-soft: rgba(22, 163, 107, 0.12);
+  --warning: #e5900b;
+  --warning-soft: rgba(229, 144, 11, 0.13);
+  --danger: #e5484d;
+  --danger-soft: rgba(229, 72, 77, 0.12);
+
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 26px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.12);
+  --canvas-shadow: 0 10px 34px rgba(15, 23, 42, 0.09), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --dot-pattern: rgba(15, 23, 42, 0.045);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --transition: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1017;
+  --bg-subtle: #181c27;
+  --surface: #151822;
+  --surface-hover: #1e2332;
+  --surface-elevated: #1b1f2c;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  --text: #f3f5fa;
+  --text-secondary: #a1aabc;
+  --text-muted: #6c758a;
+
+  --accent: #7284ff;
+  --accent-hover: #8696ff;
+  --accent-soft: rgba(114, 132, 255, 0.16);
+  --accent-text: #ffffff;
+
+  --success: #2dd492;
+  --success-soft: rgba(45, 212, 146, 0.15);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.15);
+  --danger: #f86b6e;
+  --danger-soft: rgba(248, 107, 110, 0.15);
+
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --canvas-shadow: 0 14px 44px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --dot-pattern: rgba(255, 255, 255, 0.045);
+}
