@@ -26,6 +26,7 @@
         <span class="status-dot offline" id="topbar-status-dot"></span>
         <span class="pill-mono" id="topbar-room-code">------</span>
       </div>
+      <button class="btn btn-ghost btn-sm hidden" id="btn-reconnect-room" title="Переподключить связь (без потери раунда)" style="height:30px;padding:0 10px;border-radius:999px;font-size:12.5px">🔄</button>
       <span class="pill hidden" id="topbar-mode-pill"></span>
     </div>
 
@@ -118,6 +119,9 @@
             </div>
             <button class="btn btn-primary" id="btn-copy-link" style="width:100%;margin-top:10px">
               🔗 Скопировать ссылку-приглашение
+            </button>
+            <button class="btn btn-sm" id="btn-lobby-reconnect" style="width:100%;margin-top:8px" title="Обновить связь, если кто-то не появился или отвалился">
+              🔄 Переподключить связь
             </button>
           </div>
           <p id="lobby-offline-note" style="margin:0;font-size:13.5px;color:var(--text-secondary)">

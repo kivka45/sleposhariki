@@ -157,7 +157,10 @@ const roomSync = new RoomSync({
     },
     onHostReconnected: () => {
       if (state.connection.isHost) {
-        broadcastHostState();
+        broadcastHostState(false);
+        if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
+          roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, null, { forceRelay: true });
+        }
       }
     },
     onPeerPing: (fromId, playerInfo) => {
@@ -258,6 +261,7 @@ const roomSync = new RoomSync({
 const actions = {
   toast: showToast,
   broadcastState: () => broadcastHostState(),
+  forceReconnect: () => triggerManualReconnect(),
 
   updateSetting: (key, val) => {
     if (!state.connection.isHost) return;
@@ -389,11 +393,13 @@ function renderTopbar() {
 
   $('btn-leave-room')?.classList.toggle('hidden', !inSession);
   $('topbar-room-pill')?.classList.toggle('hidden', !isOnline);
+  $('btn-reconnect-room')?.classList.toggle('hidden', !isOnline);
 
   if (isOnline) {
     $('topbar-room-code').textContent = state.connection.roomCode;
     const dot = $('topbar-status-dot');
     dot.className = `status-dot ${state.connection.status}`;
+    $('topbar-room-pill').title = `Код: ${state.connection.roomCode} (${state.connection.brokerName || 'Онлайн'}) — нажмите, чтобы скопировать`;
   }
 
   const modePill = $('topbar-mode-pill');
@@ -410,6 +416,19 @@ function renderTopbar() {
 
 // ---- Host Authoritative Logic ----
 
+function syncExpectedPeers() {
+  roomSync.setExpectedOtherPeers(Math.max(0, state.players.length - 1));
+}
+
+function triggerManualReconnect() {
+  if (state.connection.mode !== 'online' || !state.connection.roomCode) return;
+  roomSync.forceReconnect();
+  if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
+    roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, null, { forceRelay: true });
+  }
+  showToast('🔄 Переподключаем связь (P2P + Relay 443)...');
+}
+
 function addOrUpdatePlayer(p) {
   const idx = state.players.findIndex((x) => x.id === p.id);
   const entry = {
@@ -421,6 +440,7 @@ function addOrUpdatePlayer(p) {
   };
   if (idx === -1) state.players.push(entry);
   else state.players[idx] = { ...state.players[idx], ...entry };
+  syncExpectedPeers();
 }
 
 function buildPublicHostState() {
@@ -475,16 +495,24 @@ function handleGuestActionAsHost(fromId, action, data) {
   }
 
   if (action === 'sync_req') {
-    broadcastHostState(false);
-    // Resend current Shared Canvas ops if mid-drawing
+    let added = false;
+    if (!existing && data?.player) {
+      addOrUpdatePlayer({ ...data.player, id: fromId, isHost: false });
+      showToast(`${data.player.name} присоединился к комнате!`);
+      if (state.view === 'lobby') lobbyUI.render();
+      if (state.view === 'drawing') drawingUI.render();
+      added = true;
+    }
+    broadcastHostState(added);
+    // Resend current Shared Canvas ops if mid-drawing (forceRelay ensures LTE recovery!)
     if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
-      roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, fromId);
+      roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, fromId, { forceRelay: true });
     }
     // Resend Reveal & submissions if already in reveal
     if (state.view === 'reveal' && hostSecretRound) {
-      roomSync.sendBlob('reveal', hostSecretRound, fromId);
+      roomSync.sendBlob('reveal', hostSecretRound, fromId, { forceRelay: true });
       for (const [key, sub] of Object.entries(state.round.submissions)) {
-        roomSync.sendBlob('submission', { roundId: state.round.id, key, ...sub }, fromId);
+        roomSync.sendBlob('submission', { roundId: state.round.id, key, ...sub }, fromId, { forceRelay: true });
       }
     }
     return;
@@ -493,6 +521,7 @@ function handleGuestActionAsHost(fromId, action, data) {
   if (action === 'leave') {
     const removed = state.players.find((p) => p.id === fromId);
     state.players = state.players.filter((p) => p.id !== fromId);
+    syncExpectedPeers();
     if (removed) showToast(`${removed.name} вышел из комнаты`);
     if (state.view === 'lobby') lobbyUI.render();
     if (state.view === 'drawing') {
@@ -818,6 +847,10 @@ function applyHostStateAsGuest(snap) {
   const prevStepIdx = state.round.stepIndex;
 
   state.players = snap.players || [];
+  syncExpectedPeers();
+  if (state.connection.mode === 'online' && !state.players.some((p) => p.id === state.me.id)) {
+    roomSync.sendGuestAction('hello', { player: state.me });
+  }
   Object.assign(state.settings, snap.settings || {});
 
   const incomingRound = snap.round || {};
@@ -875,6 +908,14 @@ function applyHostStateAsGuest(snap) {
     }
     if (prevView !== 'reveal') sfx.playReveal();
     setView('reveal');
+    if (!state.round.revealed && state.connection.mode === 'online') {
+      const waitRoundId = state.round.id;
+      setTimeout(() => {
+        if (state.view === 'reveal' && state.round.id === waitRoundId && !state.round.revealed) {
+          roomSync.sendGuestAction('sync_req', { player: state.me });
+        }
+      }, 2500);
+    }
     return;
   }
 
@@ -922,7 +963,7 @@ function handleIncomingBlob(fromId, kind, payload) {
   if (!payload) return;
 
   if (kind === 'shared_ops' && payload.roundId === state.round.id && state.settings.gameMode === 'shared') {
-    engine.replaceAllOps(payload.ops || []);
+    engine.mergeRemoteOps(payload.ops || []);
     return;
   }
 
@@ -1325,17 +1366,24 @@ function initHomeUI() {
     btn.disabled = true;
     btn.textContent = 'Подключаемся...';
     try {
-      const code = await roomSync.createRoom(state.me);
       state.connection.mode = 'online';
       state.connection.isHost = true;
-      state.connection.roomCode = code;
       state.players = [{ ...state.me, isHost: true, lastSeen: Date.now() }];
+      syncExpectedPeers();
       state.round.scores = {};
+
+      const code = await roomSync.createRoom(state.me);
+      state.connection.roomCode = code;
       location.hash = `room=${code}`;
       setView('lobby');
       broadcastHostState();
       showToast(`Комната ${code} создана! Отправь код или ссылку друзьям.`);
     } catch (err) {
+      roomSync.disconnect();
+      state.connection.mode = 'offline';
+      state.connection.isHost = true;
+      state.connection.roomCode = null;
+      state.players = [];
       showToast(`Не удалось подключиться: ${err.message}`, true);
     } finally {
       btn.disabled = false;
@@ -1354,15 +1402,23 @@ function initHomeUI() {
     btn.disabled = true;
     btn.textContent = 'Вход...';
     try {
-      await roomSync.joinRoom(code, state.me);
+      // Set guest mode BEFORE awaiting joinRoom so fast Host state replies are NEVER ignored or clobbered!
       state.connection.mode = 'online';
       state.connection.isHost = false;
       state.connection.roomCode = code;
       state.players = [{ ...state.me, isHost: false, lastSeen: Date.now() }];
+      syncExpectedPeers();
+
+      await roomSync.joinRoom(code, state.me);
       location.hash = `room=${code}`;
-      setView('lobby');
+      if (state.view === 'home') setView('lobby');
       showToast(`Подключились к комнате ${code}!`);
     } catch (err) {
+      roomSync.disconnect();
+      state.connection.mode = 'offline';
+      state.connection.isHost = true;
+      state.connection.roomCode = null;
+      state.players = [];
       showToast(`Ошибка входа: ${err.message}`, true);
     } finally {
       btn.disabled = false;
@@ -1403,6 +1459,8 @@ function initHomeUI() {
     showToast(`Код ${state.connection.roomCode} скопирован!`);
   });
 
+  $('btn-reconnect-room')?.addEventListener('click', triggerManualReconnect);
+
   const leaveSession = () => {
     if (state.view === 'drawing' && !confirm('Выйти из текущей комнаты?')) return;
     roomSync.leaveAndDisconnect();
@@ -1420,12 +1478,16 @@ function initHomeUI() {
     if (state.view !== 'home') leaveSession();
   });
 
-  // Auto-fill join code from invite link (#room=E7K4M9)
-  const hashMatch = location.hash.match(/room=([A-Z0-9]{4,10})/i);
-  if (hashMatch) {
-    $('input-join-code').value = hashMatch[1].toUpperCase();
-    showToast(`Код комнаты ${hashMatch[1].toUpperCase()} подставлен! Проверь имя и нажми «Войти».`);
-  }
+  // Auto-fill join code from invite link (#room=E7K4M9) on load and on hashchange
+  const applyInviteHash = () => {
+    const hashMatch = location.hash.match(/room=([A-Z0-9]{4,10})/i);
+    if (hashMatch && state.view === 'home') {
+      $('input-join-code').value = hashMatch[1].toUpperCase();
+      showToast(`Код комнаты ${hashMatch[1].toUpperCase()} подставлен! Проверь имя и нажми «Войти».`);
+    }
+  };
+  applyInviteHash();
+  window.addEventListener('hashchange', applyInviteHash);
 }
 
 // Host stale-player cleanup watchdog (keeps game moving smoothly if someone closes browser)
@@ -1435,6 +1497,7 @@ setInterval(() => {
   const before = state.players.length;
   state.players = state.players.filter((p) => p.isHost || (now - (p.lastSeen || now)) < 65000);
   if (state.players.length !== before) {
+    syncExpectedPeers();
     if (state.view === 'lobby') lobbyUI.render();
     if (state.view === 'drawing') {
       drawingUI.render();

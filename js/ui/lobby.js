@@ -65,6 +65,10 @@ export class LobbyUI {
       this.actions.toast('Ссылка-приглашение скопирована! Отправь её друзьям.');
     });
 
+    $('btn-lobby-reconnect')?.addEventListener('click', () => {
+      this.actions.forceReconnect?.();
+    });
+
     // Segmented settings controls
     document.querySelectorAll('#lobby-settings-controls .seg').forEach((seg) => {
       const key = seg.dataset.setting;
@@ -472,6 +476,9 @@ export class LobbyUI {
         : connection.status === 'reconnecting'
           ? 'Переподключение...'
           : 'Подключение...';
+      badge.title = connection.brokerName?.includes('P2P')
+        ? 'Прямое P2P-соединение + резервный Port-443 Relay активны'
+        : 'Подключено через Port-443 Relay (надёжно работает на LTE/iPhone)';
     } else {
       $('lobby-conn-badge').textContent = 'Локально';
     }

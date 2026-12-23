@@ -709,6 +709,25 @@ export class DrawingEngine {
     this.callbacks.onHistoryChange?.(this.getHistoryState());
   }
 
+  mergeRemoteOps(opsList) {
+    if (!Array.isArray(opsList) || opsList.length === 0) return;
+    const existingIds = new Set(this.ops.map((o) => o.opId));
+    let added = false;
+    for (const op of opsList) {
+      if (op?.opId && !existingIds.has(op.opId)) {
+        this.ops.push(op);
+        existingIds.add(op.opId);
+        added = true;
+      }
+    }
+    if (added) {
+      this.ops.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      this.remoteLiveStrokes.clear();
+      this.rebuildFromOps();
+      this.callbacks.onHistoryChange?.(this.getHistoryState());
+    }
+  }
+
   undo() {
     if (this.hardcore) return null;
     for (let i = this.ops.length - 1; i >= 0; i--) {
