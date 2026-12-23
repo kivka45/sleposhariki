@@ -8,10 +8,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/tokens.css?v=4" />
-  <link rel="stylesheet" href="css/base.css?v=4" />
-  <link rel="stylesheet" href="css/studio.css?v=4" />
-  <link rel="stylesheet" href="css/reveal.css?v=4" />
+  <link rel="stylesheet" href="css/tokens.css?v=5" />
+  <link rel="stylesheet" href="css/base.css?v=5" />
+  <link rel="stylesheet" href="css/studio.css?v=5" />
+  <link rel="stylesheet" href="css/reveal.css?v=5" />
 </head>
 <body>
   <!-- Top Bar -->
@@ -124,7 +124,7 @@
               🔄 Переподключить связь
             </button>
             <details id="lobby-net-diag-wrap" style="margin-top:8px;font-size:11.5px;color:var(--text-muted)">
-              <summary id="lobby-net-diag-summary" style="cursor:pointer;user-select:none">v4 • диагностика связи</summary>
+              <summary id="lobby-net-diag-summary" style="cursor:pointer;user-select:none">v5 • диагностика связи</summary>
               <div id="lobby-net-diag-detail" style="margin-top:6px;padding:8px;border-radius:8px;background:var(--bg-subtle);font-family:var(--font-mono);font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></div>
             </details>
           </div>
@@ -304,10 +304,10 @@
                   <div class="field" style="width:120px">
                     <label class="field-label" for="pdf-steps-count">Шагов на фото</label>
                     <select class="select" id="pdf-steps-count">
-                      <option value="6">6 шагов</option>
-                      <option value="8" selected>8 шагов</option>
-                      <option value="10">10 шагов</option>
+                      <option value="8">8 шагов</option>
+                      <option value="10" selected>10 шагов</option>
                       <option value="12">12 шагов</option>
+                      <option value="14">14 шагов</option>
                     </select>
                   </div>
                 </div>
@@ -353,9 +353,10 @@
                   <div class="field" style="width:120px">
                     <label class="field-label" for="svg-steps-count">Шагов</label>
                     <select class="select" id="svg-steps-count">
-                      <option value="6">6 шагов</option>
-                      <option value="8" selected>8 шагов</option>
-                      <option value="10">10 шагов</option>
+                      <option value="8">8 шагов</option>
+                      <option value="10" selected>10 шагов</option>
+                      <option value="12">12 шагов</option>
+                      <option value="14">14 шагов</option>
                     </select>
                   </div>
                   <div class="field" style="flex:1;min-width:180px">
@@ -593,9 +594,11 @@
       <!-- Center Canvas Column -->
       <div class="canvas-column">
         <div class="canvas-stage" id="canvas-stage">
-          <div class="canvas-viewport" id="canvas-viewport">
+          <div class="canvas-vector-layer" id="canvas-vector-layer">
             <canvas id="main-canvas"></canvas>
             <canvas id="live-canvas"></canvas>
+          </div>
+          <div class="canvas-viewport" id="canvas-viewport">
             <canvas id="hint-canvas" class="hint-hidden"></canvas>
             <canvas id="grid-canvas"></canvas>
             <div class="cursors-layer" id="cursors-layer"></div>

@@ -4,16 +4,16 @@
  * Encrypted MQTT Room Sync, Theme Switcher, TTS, and Sound FX.
  */
 
-import { AVATAR_COLORS, createInitialState, saveProfile } from './state.js?v=4';
-import { RoomSync, normalizeRoomCode } from './net/room-sync.js?v=4';
-import { DrawingEngine, CANVAS_W, CANVAS_H, renderOp } from './canvas/engine.js?v=4';
-import { RemoteCursorsLayer } from './canvas/grid-overlay.js?v=4';
-import { LobbyUI, compressUploadedFileTo43, escapeHtml } from './ui/lobby.js?v=4';
+import { AVATAR_COLORS, createInitialState, saveProfile } from './state.js?v=5';
+import { RoomSync, normalizeRoomCode } from './net/room-sync.js?v=5';
+import { DrawingEngine, CANVAS_W, CANVAS_H, renderOp } from './canvas/engine.js?v=5';
+import { RemoteCursorsLayer } from './canvas/grid-overlay.js?v=5';
+import { LobbyUI, compressUploadedFileTo43, escapeHtml } from './ui/lobby.js?v=5';
 import { DrawingUI } from './ui/drawing-ui.js?v=5';
-import { RevealUI } from './ui/reveal-ui.js?v=4';
-import { pickRandomBuiltinPuzzles } from './puzzles-builtin.js?v=4';
-import { tts } from './ui/tts.js?v=4';
-import { sfx } from './ui/sound.js?v=4';
+import { RevealUI } from './ui/reveal-ui.js?v=5';
+import { pickRandomBuiltinPuzzles } from './puzzles-builtin.js?v=5';
+import { tts } from './ui/tts.js?v=5';
+import { sfx } from './ui/sound.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 
@@ -84,10 +84,21 @@ function spawnFloatingReaction(emoji, authorName = '') {
 // ---- Canvas & Cursors Engine ----
 
 const cursorsLayer = new RemoteCursorsLayer($('cursors-layer'));
+let lastLocalOpMutationAt = 0;
+
+function buildSharedOpsPayload() {
+  return {
+    roundId: state.round.id,
+    ops: engine.getCompactOps(),
+    deletedIds: engine.getDeletedOpIds(),
+  };
+}
 
 const engine = new DrawingEngine({
   mainCanvas: $('main-canvas'),
   liveCanvas: $('live-canvas'),
+  stageEl: $('canvas-stage'),
+  vectorLayerEl: $('canvas-vector-layer'),
   callbacks: {
     onLiveStrokePoint: (opMeta, nx, ny) => {
       if (state.connection.mode !== 'online') return;
@@ -110,6 +121,7 @@ const engine = new DrawingEngine({
         return;
       }
       if (state.connection.mode === 'online' && state.settings.gameMode === 'shared') {
+        lastLocalOpMutationAt = Date.now();
         roomSync.sendCommitOp(op);
       }
     },
@@ -124,6 +136,7 @@ const engine = new DrawingEngine({
         return;
       }
       if (state.connection.mode === 'online' && state.settings.gameMode === 'shared') {
+        lastLocalOpMutationAt = Date.now();
         roomSync.sendUndoOp(opId);
       }
     },
@@ -158,8 +171,8 @@ const roomSync = new RoomSync({
     onHostReconnected: () => {
       if (state.connection.isHost) {
         broadcastHostState(false);
-        if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
-          roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, null, { forceRelay: true });
+        if (state.view === 'drawing' && state.settings.gameMode === 'shared' && (engine.ops.length > 0 || engine.deletedOpIds.size > 0)) {
+          roomSync.sendBlob('shared_ops', buildSharedOpsPayload(), null, { forceRelay: true });
         }
       }
     },
@@ -175,22 +188,24 @@ const roomSync = new RoomSync({
         broadcastHostState();
       }
     },
-    getLocalOpsCount: () => {
+    getLocalSyncCounts: () => {
       if (state.view === 'drawing' && state.settings.gameMode === 'shared' && !isMeLeader()) {
-        return engine.ops.length;
+        return { oc: engine.ops.length, dc: engine.deletedOpIds.size };
       }
-      return -1;
+      return { oc: -1, dc: 0 };
     },
-    onPeerOpsCount: (fromId, remoteCount) => {
+    onPeerSyncCounts: (fromId, remoteOc, remoteDc) => {
       if (state.view !== 'drawing' || state.settings.gameMode !== 'shared' || isMeLeader()) return;
-      if (remoteCount !== engine.ops.length) {
+      // Avoid noisy sync requests during rapid local drawing/undo bursts
+      if (Date.now() - lastLocalOpMutationAt < 1800) return;
+      if (remoteOc !== engine.ops.length || remoteDc !== engine.deletedOpIds.size) {
         roomSync.requestOpsSync(fromId);
       }
     },
     onOpsSyncRequest: (fromId) => {
       if (state.view !== 'drawing' || state.settings.gameMode !== 'shared' || isMeLeader()) return;
-      if (engine.ops.length > 0) {
-        roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, fromId, { forceRelay: true });
+      if (engine.ops.length > 0 || engine.deletedOpIds.size > 0) {
+        roomSync.sendBlob('shared_ops', buildSharedOpsPayload(), fromId, { forceRelay: true });
       }
     },
     onGuestAction: (fromId, action, data) => {
@@ -443,11 +458,11 @@ function syncExpectedPeers() {
 function triggerManualReconnect() {
   if (state.connection.mode !== 'online' || !state.connection.roomCode) return;
   roomSync.forceReconnect();
-  if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
-    // Wait 1.2s for fresh sockets to finish opening before pushing local shared strokes
+  if (state.view === 'drawing' && state.settings.gameMode === 'shared' && (engine.ops.length > 0 || engine.deletedOpIds.size > 0)) {
+    // Wait 1.2s for fresh sockets to finish opening before pushing local shared strokes + tombstones
     setTimeout(() => {
-      if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
-        roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, null, { forceRelay: true });
+      if (state.view === 'drawing' && state.settings.gameMode === 'shared' && (engine.ops.length > 0 || engine.deletedOpIds.size > 0)) {
+        roomSync.sendBlob('shared_ops', buildSharedOpsPayload(), null, { forceRelay: true });
       }
     }, 1200);
   }
@@ -529,9 +544,9 @@ function handleGuestActionAsHost(fromId, action, data) {
       added = true;
     }
     broadcastHostState(added);
-    // Resend current Shared Canvas ops if mid-drawing (forceRelay ensures LTE recovery!)
-    if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
-      roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, fromId, { forceRelay: true });
+    // Resend current Shared Canvas ops + tombstones if mid-drawing (forceRelay ensures LTE recovery!)
+    if (state.view === 'drawing' && state.settings.gameMode === 'shared' && (engine.ops.length > 0 || engine.deletedOpIds.size > 0)) {
+      roomSync.sendBlob('shared_ops', buildSharedOpsPayload(), fromId, { forceRelay: true });
     }
     // Resend Reveal & submissions if already in reveal
     if (state.view === 'reveal' && hostSecretRound) {
@@ -988,7 +1003,7 @@ function handleIncomingBlob(fromId, kind, payload) {
   if (!payload) return;
 
   if (kind === 'shared_ops' && payload.roundId === state.round.id && state.settings.gameMode === 'shared') {
-    engine.mergeRemoteOps(payload.ops || []);
+    engine.mergeRemoteOps(payload.ops || [], payload.deletedIds || []);
     return;
   }
 

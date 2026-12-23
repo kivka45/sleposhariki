@@ -4,7 +4,7 @@
  * play/pause, scrubbing, and synchronized step instruction captions.
  */
 
-import { CANVAS_W, CANVAS_H, renderOp } from './engine.js';
+import { CANVAS_W, CANVAS_H, renderOp } from './engine.js?v=5';
 
 export class TimelapsePlayer {
   constructor({ canvas, onUpdate = () => {} }) {

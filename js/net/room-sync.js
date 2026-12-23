@@ -6,9 +6,9 @@
  * 4. Self-healing Shared Canvas (`opsCount` in heartbeat auto-syncs any missed strokes within 2.5s!)
  */
 
-import { RoomCrypto } from './crypto.js?v=4';
-import { P2PMesh } from './p2p-mesh.js?v=4';
-import { NostrRelay } from './nostr-relay.js?v=4';
+import { RoomCrypto } from './crypto.js?v=5';
+import { P2PMesh } from './p2p-mesh.js?v=5';
+import { NostrRelay } from './nostr-relay.js?v=5';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -159,9 +159,10 @@ export class RoomSync {
     if (!this.roomCode || !this.playerInfo) return;
     if (this.isHost) {
       // Immediately announce Host state/ping whenever a relay socket opens or wakes from iOS sleep!
-      const oc = this.callbacks.getLocalOpsCount?.();
+      const counts = this.callbacks.getLocalSyncCounts?.();
+      const extra = counts && counts.oc >= 0 ? { oc: counts.oc, dc: counts.dc } : {};
       this._sendEnvelope(
-        { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...(typeof oc === 'number' ? { oc } : {}) },
+        { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...extra },
         { relayOnly: true }
       );
       this.callbacks.onHostReconnected?.();
@@ -174,10 +175,11 @@ export class RoomSync {
 
   _onPeerOpen(remotePeerId) {
     this._emitStatus();
-    const oc = this.callbacks.getLocalOpsCount?.();
+    const counts = this.callbacks.getLocalSyncCounts?.();
+    const extra = counts && counts.oc >= 0 ? { oc: counts.oc, dc: counts.dc } : {};
     if (this.isHost) {
       this._sendEnvelope(
-        { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...(typeof oc === 'number' ? { oc } : {}) },
+        { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...extra },
         { p2pOnly: true, remotePeerId }
       );
       this.callbacks.onHostReconnected?.();
@@ -212,10 +214,11 @@ export class RoomSync {
         return;
       }
 
-      const oc = this.callbacks.getLocalOpsCount?.();
+      const counts = this.callbacks.getLocalSyncCounts?.();
+      const extra = counts && counts.oc >= 0 ? { oc: counts.oc, dc: counts.dc } : {};
       const pingPayload = this.isHost
-        ? { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...(typeof oc === 'number' ? { oc } : {}) }
-        : { t: 'ping', p: this.playerInfo, ...(typeof oc === 'number' ? { oc } : {}) };
+        ? { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...extra }
+        : { t: 'ping', p: this.playerInfo, ...extra };
 
       const hasP2P = (this.mesh?.getOpenPeerCount() || 0) > 0;
       if (hasP2P) {
@@ -346,7 +349,8 @@ export class RoomSync {
   }
 
   sendUndoOp(opId) {
-    this._sendEnvelope({ t: 'undo', id: opId });
+    // Route undo over P2P (15ms) + primary 100%-delivery relays so rapid multi-Undo never stalls!
+    this._sendEnvelope({ t: 'undo', id: opId }, { isBulk: true });
   }
 
   sendClearCanvas() {
@@ -421,7 +425,7 @@ export class RoomSync {
 
   getDiagnostics() {
     return {
-      version: 'v4',
+      version: 'v5',
       p2pPeers: this.mesh?.getOpenPeerCount() || 0,
       lastPeerRxAt: this.lastPeerRxAt,
       relay: this.relay?.getDiagnostics() || null,
@@ -491,7 +495,7 @@ export class RoomSync {
       case 'ping':
         this.callbacks.onPeerPing?.(from, msg.p);
         if (typeof msg.oc === 'number' && msg.oc >= 0) {
-          this.callbacks.onPeerOpsCount?.(from, msg.oc);
+          this.callbacks.onPeerSyncCounts?.(from, msg.oc, typeof msg.dc === 'number' ? msg.dc : 0);
         }
         if (!this.isHost && typeof msg.rev === 'number' && msg.rev > this.guestSeenRev) {
           const now = Date.now();

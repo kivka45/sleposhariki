@@ -209,6 +209,17 @@
   --inv-zoom: 1;
 }
 
+.canvas-vector-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  will-change: transform;
+  touch-action: none;
+  z-index: 1;
+}
+
 .canvas-viewport {
   position: absolute;
   inset: 0;
@@ -217,6 +228,8 @@
   transform-origin: 0 0;
   will-change: transform;
   touch-action: none;
+  pointer-events: none;
+  z-index: 3;
 }
 
 .canvas-stage canvas {
@@ -378,29 +391,55 @@
   transform-origin: right center;
 }
 
-/* Focus / Fullscreen Canvas Mode */
+/* Focus / Fullscreen Canvas Mode — clean single-screen fit with ZERO scroll! */
+body.focus-canvas-active {
+  overflow: hidden;
+}
 body.focus-canvas-active .topbar {
   display: none;
 }
 .studio-shell.studio-focus-mode {
   max-width: 100%;
-  padding: 6px 12px 10px;
-  gap: 8px;
+  height: 100dvh;
+  padding: 6px 12px 8px;
+  gap: 6px;
+  overflow: hidden;
 }
 .studio-shell.studio-focus-mode .step-banner {
-  padding: 8px 14px;
+  padding: 6px 12px;
   gap: 10px;
+  flex-shrink: 0;
 }
 .studio-shell.studio-focus-mode .step-dots,
 .studio-shell.studio-focus-mode .step-subbar,
+.studio-shell.studio-focus-mode .turn-banner,
 .studio-shell.studio-focus-mode .canvas-footer {
-  display: none;
+  display: none !important;
 }
 .studio-shell.studio-focus-mode .step-text {
-  font-size: 14.5px;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.studio-shell.studio-focus-mode .studio-workspace {
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+}
+.studio-shell.studio-focus-mode .tools-rail,
+.studio-shell.studio-focus-mode .inspector-panel {
+  max-height: calc(100dvh - 74px);
+  overflow-y: auto;
+  align-self: start;
+}
+.studio-shell.studio-focus-mode .canvas-column {
+  height: 100%;
+  justify-content: center;
 }
 .studio-shell.studio-focus-mode .canvas-stage {
-  max-height: calc(100vh - 96px);
+  max-height: calc(100dvh - 76px);
+  width: auto;
+  max-width: 100%;
+  height: calc(100dvh - 76px);
 }
 
 .canvas-lock-overlay {
@@ -782,7 +821,11 @@ body.focus-canvas-active .topbar {
   .step-banner { flex-direction: column; align-items: stretch; gap: 10px; }
   .step-actions { justify-content: space-between; }
   .canvas-stage { max-height: 62vh; }
-  .studio-shell.studio-focus-mode .canvas-stage { max-height: 76vh; }
+  body.focus-canvas-active { overflow: auto; }
+  .studio-shell.studio-focus-mode { height: auto; min-height: 100dvh; overflow: visible; }
+  .studio-shell.studio-focus-mode .canvas-stage { width: 100%; height: auto; max-height: 76dvh; }
+  .studio-shell.studio-focus-mode .tools-rail,
+  .studio-shell.studio-focus-mode .inspector-panel { max-height: none; overflow-y: visible; }
   .zoom-hud-btn { width: 32px; height: 32px; }
   .zoom-hud-pct { height: 32px; }
 }

@@ -4,12 +4,12 @@
  * keyboard shortcuts, grid toggle, TTS, timer display, reactions, and cooperative modes.
  */
 
-import { ARTIST_PALETTE_COLOR, ARTIST_PALETTE_BW } from '../state.js?v=4';
-import { CANVAS_W } from '../canvas/engine.js?v=4';
-import { drawGridOverlay } from '../canvas/grid-overlay.js?v=4';
-import { tts } from './tts.js?v=4';
-import { sfx } from './sound.js?v=4';
-import { escapeHtml } from './lobby.js?v=4';
+import { ARTIST_PALETTE_COLOR, ARTIST_PALETTE_BW } from '../state.js?v=5';
+import { CANVAS_W } from '../canvas/engine.js?v=5';
+import { drawGridOverlay } from '../canvas/grid-overlay.js?v=5';
+import { tts } from './tts.js?v=5';
+import { sfx } from './sound.js?v=5';
+import { escapeHtml } from './lobby.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 
@@ -68,14 +68,17 @@ export class DrawingUI {
       this.selectTool(btn.dataset.tool);
     });
 
-    // Brush size slider & presets
+    // Brush size slider & presets (blur non-text controls so Alt/Space/Ctrl+Z shortcuts NEVER stop working!)
     $('slider-brush-size')?.addEventListener('input', (e) => {
       this.setBrushSize(Number(e.target.value));
     });
+    $('slider-brush-size')?.addEventListener('change', (e) => e.target.blur());
+    $('slider-brush-size')?.addEventListener('pointerup', (e) => e.target.blur());
     $('size-presets')?.addEventListener('click', (e) => {
       const btn = e.target.closest('.size-preset-btn');
       if (!btn) return;
       this.setBrushSize(Number(btn.dataset.size));
+      btn.blur();
     });
 
     // Opacity slider
@@ -89,10 +92,13 @@ export class DrawingUI {
       this._updateBrushPreview();
       this._syncCursorAppearance();
     });
+    $('slider-brush-alpha')?.addEventListener('change', (e) => e.target.blur());
+    $('slider-brush-alpha')?.addEventListener('pointerup', (e) => e.target.blur());
 
     // Optional Line Stabilization («Плавная кисть», OFF by default!)
     $('toggle-brush-smooth')?.addEventListener('change', (e) => {
       this.engine.setSmoothing(e.target.checked ? 0.62 : 0);
+      e.target.blur();
     });
 
     // Zoom & Focus HUD buttons
@@ -305,7 +311,7 @@ export class DrawingUI {
         return;
       }
 
-      // Update live custom GPU brush cursor on desktop mouse/pen (works even if pointer started over stage!)
+      // Update live custom GPU brush cursor on desktop mouse/pen (also tracks live e.altKey!)
       if (e.pointerType !== 'touch') {
         const rect = stage.getBoundingClientRect();
         const lx = e.clientX - rect.left;
@@ -314,6 +320,13 @@ export class DrawingUI {
         const inside = !overHud && rect.width > 0 && lx >= 0 && ly >= 0 && lx <= rect.width && ly <= rect.height;
         const wasHidden = $('local-brush-cursor')?.classList.contains('hidden');
         this.pointerInsideStage = inside;
+
+        const nextAlt = Boolean(e.altKey);
+        if (nextAlt !== this.altHeld) {
+          this.altHeld = nextAlt;
+          this._syncCursorAppearance();
+        }
+
         if (!inside) {
           this._hideLocalCursor();
         } else {
@@ -417,14 +430,14 @@ export class DrawingUI {
     this.zoomAt(nextZoom, rect.left + rect.width / 2, rect.top + rect.height / 2);
   }
 
-  resetViewport() {
+  resetViewport(immediate = false) {
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
-    this.applyViewportTransform();
+    this.applyViewportTransform({ immediate });
   }
 
-  applyViewportTransform() {
+  applyViewportTransform({ immediate = false } = {}) {
     const stage = $('canvas-stage');
     const vp = $('canvas-viewport');
     if (!stage || !vp) return;
@@ -442,11 +455,13 @@ export class DrawingUI {
       this.panY = Math.max(minY, Math.min(0, this.panY));
     }
 
+    // Overlay viewport (hints, grid, GPU remote cursors) moves smoothly with zoom/pan
     vp.style.transform = `translate3d(${this.panX.toFixed(1)}px, ${this.panY.toFixed(1)}px, 0) scale(${this.zoom.toFixed(4)})`;
     stage.style.setProperty('--canvas-zoom', this.zoom.toFixed(4));
     stage.style.setProperty('--inv-zoom', (1 / this.zoom).toFixed(4));
 
-    this.engine.setZoom(this.zoom);
+    // Vector canvas engine uses 120fps CSS delta during gestures + crisp vector re-render on settle!
+    this.engine.updateViewport(this.zoom, this.panX, this.panY, { immediate });
 
     const pctBtn = $('btn-zoom-reset');
     if (pctBtn) pctBtn.textContent = `${Math.round(this.zoom * 100)}%`;
@@ -470,8 +485,9 @@ export class DrawingUI {
       btn.classList.toggle('active', next);
       btn.textContent = next ? '✕' : '⛶';
       btn.title = next ? 'Выйти из режима фокуса (Esc / F)' : 'Фокус на холст / На весь экран (F)';
+      btn.blur();
     }
-    requestAnimationFrame(() => this.applyViewportTransform());
+    requestAnimationFrame(() => this.applyViewportTransform({ immediate: true }));
   }
 
   _positionLocalCursor(lx, ly) {
@@ -536,9 +552,9 @@ export class DrawingUI {
       return;
     }
 
-    // Brush / Eraser live-sized ring (accurately scaled to current canvas & zoom!)
-    const liveW = live.getBoundingClientRect().width || ($('canvas-stage')?.clientWidth || CANVAS_W) * this.zoom;
-    const rawPx = this.engine.size * (liveW / CANVAS_W);
+    // Brush / Eraser live-sized ring (accurately scaled to current stage width & vector zoom!)
+    const stageW = $('canvas-stage')?.clientWidth || CANVAS_W;
+    const rawPx = this.engine.size * ((stageW * this.zoom) / CANVAS_W);
     const d = Math.max(10, Math.min(260, Math.round(rawPx)));
     const isEraser = tool === 'eraser';
     const isSoft = tool === 'soft';
@@ -549,12 +565,26 @@ export class DrawingUI {
     el.innerHTML = `<div class="${cls}" style="width:${d}px;height:${d}px">${dot}</div>`;
   }
 
+  _isTextInputFocused() {
+    const el = document.activeElement;
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      // NEVER block shortcuts when focus is on range sliders (brush size/opacity), checkboxes, or color pickers!
+      return !['range', 'checkbox', 'radio', 'color', 'button', 'submit'].includes(t);
+    }
+    return false;
+  }
+
   _bindShortcuts() {
     window.addEventListener('keydown', (e) => {
       if (this.state.view !== 'drawing') return;
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (this._isTextInputFocused()) return;
 
-      // Spacebar -> Hold to Pan canvas
+      // Spacebar -> Hold to Pan canvas (also prevent activating any focused toolbar button!)
       if (e.code === 'Space') {
         e.preventDefault();
         if (!this.spaceHeld) {
@@ -566,7 +596,7 @@ export class DrawingUI {
         return;
       }
 
-      // Alt -> Instant Eyedropper cursor indicator (Idea #5)
+      // Alt -> Instant Eyedropper cursor indicator (works even right after dragging brush size slider!)
       if (e.key === 'Alt' && !this.altHeld) {
         this.altHeld = true;
         this._syncCursorAppearance();
@@ -630,6 +660,7 @@ export class DrawingUI {
 
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space' && this.spaceHeld) {
+        e.preventDefault();
         this.spaceHeld = false;
         $('canvas-stage')?.classList.remove('is-pan-ready');
         if (!this.isPanning && this.touchPoints.size < 2) {
@@ -652,7 +683,8 @@ export class DrawingUI {
     this.lastSpokenKey = '';
     $('draw-step-history')?.classList.add('hidden');
     this.toggleFocusMode(false);
-    this.resetViewport();
+    this.resetViewport(true);
+    requestAnimationFrame(() => this.applyViewportTransform({ immediate: true }));
 
     // Reset sensible defaults per mode (Smooth brush OFF by default!)
     const isBw = this.state.settings.colorMode === 'bw';

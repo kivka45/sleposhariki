@@ -3,7 +3,7 @@
  * plus smooth remote player cursors for Shared Canvas mode.
  */
 
-import { CANVAS_W, CANVAS_H } from './engine.js?v=4';
+import { CANVAS_W, CANVAS_H } from './engine.js?v=5';
 
 const COLS = ['A', 'B', 'C', 'D'];
 

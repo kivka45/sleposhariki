@@ -4,10 +4,10 @@
 
 import { PHOTO_CATEGORIES, fetchBlindWikimediaPack, buildBlindLocalFilesPack } from '../gemini/wikimedia.js';
 import { buildBlindPackPdf, triggerBlobDownload } from '../gemini/pdf-builder.js';
-import { buildPdfPackPrompt, buildQuickBlindSvgPrompt } from '../gemini/prompts.js';
+import { buildPdfPackPrompt, buildQuickBlindSvgPrompt } from '../gemini/prompts.js?v=5';
 import { parseGeminiResponse } from '../gemini/parser.js';
-import { BUILTIN_PUZZLES, pickRandomBuiltinPuzzles } from '../puzzles-builtin.js';
-import { tts, countVoicedSteps } from './tts.js';
+import { BUILTIN_PUZZLES, pickRandomBuiltinPuzzles } from '../puzzles-builtin.js?v=5';
+import { tts, countVoicedSteps } from './tts.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 

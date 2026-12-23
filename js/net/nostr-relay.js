@@ -8,7 +8,7 @@
  * - Live per-relay diagnostics for instant visibility
  */
 
-import { sha256, hexFromBytes } from './crypto.js?v=4';
+import { sha256, hexFromBytes } from './crypto.js?v=5';
 
 const RELAYS = [
   { url: 'wss://relay.snort.social', name: 'snort', primary: true },
