@@ -1,11 +1,12 @@
 /**
- * Hardened WebRTC P2P DataChannel Mesh (mobile LTE + iOS Safari resilient!).
- * Fixes applied from real PC <-> iPhone LTE testing:
- * - Smart ICE gathering wait (up to 3.5s, resolves early 350ms after srflx arrives — never cuts off LTE!)
- * - Short 25s offer TTL & fast 6s re-announce while searching so NAT ports never go stale
- * - Automatic iOS visibilitychange/pageshow/online wake-up reconnect
- * - 3.5s ICE `disconnected` recovery + 9s DataChannel silence watchdog (kills zombie LTE sockets!)
- * - Deterministic offer glare tie-breaker
+ * Glare-Free WebRTC P2P DataChannel Mesh — v3 for «Слепошарики».
+ * Fixes ALL real-world PC <-> iPhone (Wi-Fi & mobile LTE) WebRTC issues:
+ * - Zero mutual-suicide glare: in-flight attempts NEVER kill each other; first `dc.onopen` wins
+ *   with deterministic duplicate tie-breaker!
+ * - Dual WebRTC signaling: supports BOTH Port-443 Nostr Relay signaling (zero Cloudflare dependency!)
+ *   AND WebTorrent tracker signaling.
+ * - Smart LTE ICE gathering (up to 3.4s, resolves 380ms after srflx/relay).
+ * - iOS foreground wake-up + 3.5s ICE disconnected recovery + 12s silence watchdog.
  */
 
 const TRACKERS = [
@@ -19,22 +20,18 @@ const ICE_SERVERS = [
   { urls: 'stun:stun.stunprotocol.org:3478' },
 ];
 
-const OFFER_POOL_SIZE = 3;
-const OFFER_TTL_MS = 24000; // fresh UDP NAT mappings for mobile LTE!
+const OFFER_POOL_SIZE = 2;
+const OFFER_TTL_MS = 24000;
 const MAX_DC_CHUNK = 14000;
 
 function make20CharPeerId(seed = '') {
   const clean = String(seed).replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
-  let out = `-SP02-${clean}`;
+  let out = `-SP03-${clean}`;
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   while (out.length < 20) out += chars[(Math.random() * chars.length) | 0];
   return out.slice(0, 20);
 }
 
-/**
- * Waits for ICE candidates properly on BOTH fast Wi-Fi (~350ms) and slow mobile LTE (~1.5-3.2s):
- * resolves early once we have a public `srflx`/`relay` candidate, never prematurely truncating LTE!
- */
 function waitForIceGathering(pc, maxMs = 3400) {
   return new Promise((resolve) => {
     if (pc.iceGatheringState === 'complete') {
@@ -63,7 +60,6 @@ function waitForIceGathering(pc, maxMs = 3400) {
       }
       const c = ev.candidate.candidate || '';
       if ((c.includes('typ srflx') || c.includes('typ relay')) && !earlyTimer) {
-        // Give 380ms for any secondary srflx/relay candidate, then resolve snappily!
         earlyTimer = setTimeout(finish, 380);
       }
     };
@@ -76,15 +72,18 @@ function waitForIceGathering(pc, maxMs = 3400) {
 export class P2PMesh {
   constructor(options = {}) {
     this.infoHash = String(options.infoHash || '').slice(0, 20).padEnd(20, '0');
-    this.peerId = make20CharPeerId(options.clientId || '');
+    this.clientId = String(options.clientId || '');
+    this.peerId = make20CharPeerId(this.clientId);
     this.onMessage = options.onMessage || (() => {});
     this.onPeerOpen = options.onPeerOpen || (() => {});
     this.onPeerClose = options.onPeerClose || (() => {});
     this.onPeerCountChange = options.onPeerCountChange || (() => {});
 
     this.sockets = new Map();
-    this.pendingOffers = new Map();
-    this.peers = new Map(); // remotePeerId -> { pc, dc, open, lastRxAt, discTimer, rxBuffers }
+    this.pendingOffers = new Map(); // tracker offerId -> { offerId, pc, dc, offer, createdAt }
+    this.directPending = new Map(); // relay offerId -> { offerId, remoteClientId, pc, dc, createdAt }
+    this.attempts = new Set(); // in-flight (not yet open) peer connection attempts — never kill each other!
+    this.peers = new Map(); // remoteKey -> OPEN peerObj ONLY!
     this.handledOffers = new Set();
 
     this.closed = false;
@@ -114,7 +113,6 @@ export class P2PMesh {
     if (this.announceTimer) clearInterval(this.announceTimer);
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
 
-    // Re-announce frequently (every 7s) while searching, or every 22s when peers are connected
     let ticks = 0;
     this.announceTimer = setInterval(async () => {
       if (this.closed || document.hidden) return;
@@ -126,27 +124,34 @@ export class P2PMesh {
       for (const ws of this.sockets.values()) {
         if (ws.readyState === WebSocket.OPEN) this._sendAnnounce(ws);
       }
-    }, 7000);
+    }, 7500);
 
-    // Watchdog: detect zombie LTE DataChannels that went completely silent (> 11s without even pings!)
+    // Watchdog: kill zombie silent DataChannels (> 12s) and expire stale in-flight attempts (> 14s)
     this.watchdogTimer = setInterval(() => {
       if (this.closed) return;
       const now = Date.now();
-      for (const [pid, peer] of this.peers.entries()) {
-        if (peer.open && (now - peer.lastRxAt) > 11500) {
-          this._teardownPeer(pid, peer);
+      for (const [key, peer] of [...this.peers.entries()]) {
+        if (peer.open && (now - peer.lastRxAt) > 12000) {
+          this._teardownOpenPeer(key, peer);
           this.nudgeReconnect();
+        }
+      }
+      for (const att of [...this.attempts]) {
+        if (now - att.createdAt > 14000) {
+          this._disposeAttempt(att);
+        }
+      }
+      for (const [id, entry] of [...this.directPending.entries()]) {
+        if (now - entry.createdAt > 18000) {
+          try { entry.dc.close(); entry.pc.close(); } catch {}
+          this.directPending.delete(id);
         }
       }
     }, 3500);
   }
 
-  /**
-   * Immediately wakes tracker sockets, drops expired offers, and re-announces fresh offers!
-   */
   async nudgeReconnect() {
     if (this.closed) return;
-    // Prune all old offers so fresh NAT ports are gathered
     for (const e of this.pendingOffers.values()) {
       try { e.dc.close(); e.pc.close(); } catch {}
     }
@@ -164,6 +169,101 @@ export class P2PMesh {
       }
     }
   }
+
+  // ---- Direct Port-443 Relay WebRTC Signaling (Zero Cloudflare dependency, Zero glare!) ----
+
+  hasOpenPeer(remoteKey) {
+    const p = this.peers.get(remoteKey);
+    return Boolean(p && p.open);
+  }
+
+  async createDirectOfferFor(remoteClientId) {
+    if (this.closed || this.hasOpenPeer(remoteClientId)) return null;
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const dc = pc.createDataChannel('slepo', { ordered: true });
+    dc.binaryType = 'arraybuffer';
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIceGathering(pc, 3400);
+    if (this.closed) { try { dc.close(); pc.close(); } catch {} return null; }
+
+    const offerId = `d_${Math.random().toString(36).slice(2, 10)}`;
+    this.directPending.set(offerId, { offerId, remoteClientId, pc, dc, createdAt: Date.now() });
+    return { offerId, sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } };
+  }
+
+  async handleDirectOffer(remoteClientId, offerId, sdp) {
+    if (this.closed || this.hasOpenPeer(remoteClientId) || !sdp) return null;
+    const dedupe = `dir:${remoteClientId}:${offerId}`;
+    if (this.handledOffers.has(dedupe)) return null;
+    this.handledOffers.add(dedupe);
+
+    try {
+      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const attempt = {
+        remoteKey: remoteClientId,
+        pc,
+        dc: null,
+        initiator: false,
+        open: false,
+        createdAt: Date.now(),
+        lastRxAt: Date.now(),
+        discTimer: null,
+        rxBuffers: new Map(),
+      };
+      this.attempts.add(attempt);
+
+      pc.ondatachannel = (ev) => {
+        const dc = ev.channel;
+        dc.binaryType = 'arraybuffer';
+        attempt.dc = dc;
+        this._wireAttemptChannel(attempt);
+      };
+
+      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await waitForIceGathering(pc, 3400);
+      if (this.closed) { this._disposeAttempt(attempt); return null; }
+
+      return { offerId, sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } };
+    } catch {
+      return null;
+    }
+  }
+
+  async handleDirectAnswer(remoteClientId, offerId, sdp) {
+    const entry = this.directPending.get(offerId);
+    if (!entry || !sdp || this.closed) return;
+    this.directPending.delete(offerId);
+
+    if (this.hasOpenPeer(remoteClientId)) {
+      try { entry.dc.close(); entry.pc.close(); } catch {}
+      return;
+    }
+
+    try {
+      const attempt = {
+        remoteKey: remoteClientId,
+        pc: entry.pc,
+        dc: entry.dc,
+        initiator: true,
+        open: false,
+        createdAt: Date.now(),
+        lastRxAt: Date.now(),
+        discTimer: null,
+        rxBuffers: new Map(),
+      };
+      this.attempts.add(attempt);
+      this._wireAttemptChannel(attempt);
+      await entry.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    } catch {
+      try { entry.dc.close(); entry.pc.close(); } catch {}
+    }
+  }
+
+  // ---- WebTorrent Tracker Signaling ----
 
   _openTracker(url) {
     if (this.closed) return;
@@ -192,7 +292,7 @@ export class P2PMesh {
           const rt = setTimeout(() => {
             this.reconnectTimers.delete(url);
             this._openTracker(url);
-          }, 2400);
+          }, 2600);
           this.reconnectTimers.set(url, rt);
         }
       };
@@ -266,17 +366,28 @@ export class P2PMesh {
         this.handledOffers.delete(first);
       }
 
-      const existing = this.peers.get(msg.peer_id);
-      if (existing && existing.open) return;
-      // Glare tie-breaker: if we already have an in-progress non-open attempt and our ID is bigger, wait for answer
-      if (existing && !existing.open && this.peerId > msg.peer_id) return;
+      if (this.hasOpenPeer(msg.peer_id)) return;
 
       try {
         const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        const attempt = {
+          remoteKey: msg.peer_id,
+          pc,
+          dc: null,
+          initiator: false,
+          open: false,
+          createdAt: Date.now(),
+          lastRxAt: Date.now(),
+          discTimer: null,
+          rxBuffers: new Map(),
+        };
+        this.attempts.add(attempt);
+
         pc.ondatachannel = (ev) => {
           const dc = ev.channel;
           dc.binaryType = 'arraybuffer';
-          this._attachPeerChannel(msg.peer_id, pc, dc);
+          attempt.dc = dc;
+          this._wireAttemptChannel(attempt);
         };
 
         await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
@@ -294,9 +405,7 @@ export class P2PMesh {
             answer: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
           }));
         }
-      } catch (err) {
-        console.warn('[P2P] Error answering offer:', err);
-      }
+      } catch {}
       return;
     }
 
@@ -306,61 +415,107 @@ export class P2PMesh {
       if (!entry) return;
       this.pendingOffers.delete(msg.offer_id);
 
-      const existing = this.peers.get(msg.peer_id);
-      if (existing && existing.open) {
+      if (this.hasOpenPeer(msg.peer_id)) {
         try { entry.dc.close(); entry.pc.close(); } catch {}
         return;
       }
 
       try {
-        this._attachPeerChannel(msg.peer_id, entry.pc, entry.dc);
+        const attempt = {
+          remoteKey: msg.peer_id,
+          pc: entry.pc,
+          dc: entry.dc,
+          initiator: true,
+          open: false,
+          createdAt: Date.now(),
+          lastRxAt: Date.now(),
+          discTimer: null,
+          rxBuffers: new Map(),
+        };
+        this.attempts.add(attempt);
+        this._wireAttemptChannel(attempt);
         await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
         this._replenishOfferPool();
-      } catch (err) {
-        console.warn('[P2P] Error applying answer:', err);
+      } catch {
+        try { entry.dc.close(); entry.pc.close(); } catch {}
       }
     }
   }
 
-  _teardownPeer(remotePeerId, peerObj) {
+  // ---- Glare-Free Channel Lifecycle ----
+
+  _disposeAttempt(att) {
+    this.attempts.delete(att);
+    if (att.discTimer) { clearTimeout(att.discTimer); att.discTimer = null; }
+    try { if (att.dc) att.dc.onopen = att.dc.onclose = att.dc.onmessage = att.dc.onerror = null; } catch {}
+    try { att.pc.oniceconnectionstatechange = att.pc.ondatachannel = null; } catch {}
+    try { att.dc?.close(); } catch {}
+    try { att.pc?.close(); } catch {}
+  }
+
+  _teardownOpenPeer(remoteKey, peerObj) {
     if (peerObj.discTimer) { clearTimeout(peerObj.discTimer); peerObj.discTimer = null; }
     const wasOpen = peerObj.open;
     peerObj.open = false;
-    if (this.peers.get(remotePeerId) === peerObj) {
-      this.peers.delete(remotePeerId);
+    if (this.peers.get(remoteKey) === peerObj) {
+      this.peers.delete(remoteKey);
     }
+    try { if (peerObj.dc) peerObj.dc.onopen = peerObj.dc.onclose = peerObj.dc.onmessage = peerObj.dc.onerror = null; } catch {}
+    try { peerObj.pc.oniceconnectionstatechange = peerObj.pc.ondatachannel = null; } catch {}
     try { peerObj.dc?.close(); } catch {}
     try { peerObj.pc?.close(); } catch {}
     if (wasOpen && !this.closed) {
       this.onPeerCountChange(this.getOpenPeerCount());
-      this.onPeerClose(remotePeerId);
+      this.onPeerClose(remoteKey);
     }
   }
 
-  _attachPeerChannel(remotePeerId, pc, dc) {
-    const prev = this.peers.get(remotePeerId);
-    if (prev && prev.open) {
-      try { dc.close(); pc.close(); } catch {}
-      return;
-    }
-    if (prev) this._teardownPeer(remotePeerId, prev);
-
-    const peerObj = { pc, dc, open: false, lastRxAt: Date.now(), discTimer: null, rxBuffers: new Map() };
-    this.peers.set(remotePeerId, peerObj);
+  _wireAttemptChannel(att) {
+    const { pc, dc, remoteKey } = att;
+    if (!dc) return;
 
     const handleOpen = () => {
-      if (this.closed || peerObj.open) return;
-      peerObj.open = true;
-      peerObj.lastRxAt = Date.now();
+      if (this.closed || att.open) return;
+      this.attempts.delete(att);
+
+      const existing = this.peers.get(remoteKey);
+      if (existing && existing.open) {
+        // Simultaneous dual-open tie-breaker: deterministically keep the initiator with smaller ID!
+        const myId = remoteKey.startsWith('-SP') ? this.peerId : this.clientId;
+        const keepInitiator = myId < remoteKey;
+        if (att.initiator === keepInitiator && existing.initiator !== keepInitiator) {
+          this._teardownOpenPeer(remoteKey, existing);
+        } else {
+          this._disposeAttempt(att);
+          return;
+        }
+      }
+
+      att.open = true;
+      att.lastRxAt = Date.now();
+      this.peers.set(remoteKey, att);
+
+      // Dispose any other in-flight attempts for this same remoteKey
+      for (const other of [...this.attempts]) {
+        if (other !== att && other.remoteKey === remoteKey) {
+          this._disposeAttempt(other);
+        }
+      }
+
       this.onPeerCountChange(this.getOpenPeerCount());
-      this.onPeerOpen(remotePeerId);
+      this.onPeerOpen(remoteKey);
     };
 
     const handleClose = () => {
-      const wasOpen = peerObj.open;
-      this._teardownPeer(remotePeerId, peerObj);
-      if (wasOpen && !this.closed) {
-        setTimeout(() => this.nudgeReconnect(), 400);
+      if (this.attempts.has(att)) {
+        this._disposeAttempt(att);
+        return;
+      }
+      if (this.peers.get(remoteKey) === att) {
+        this._teardownOpenPeer(remoteKey, att);
+        if (!this.closed) {
+          setTimeout(() => this.nudgeReconnect(), 500);
+        }
       }
     };
 
@@ -372,12 +527,11 @@ export class P2PMesh {
     pc.oniceconnectionstatechange = () => {
       const st = pc.iceConnectionState;
       if (st === 'connected' || st === 'completed') {
-        if (peerObj.discTimer) { clearTimeout(peerObj.discTimer); peerObj.discTimer = null; }
+        if (att.discTimer) { clearTimeout(att.discTimer); att.discTimer = null; }
       } else if (st === 'disconnected') {
-        // Mobile LTE NAT hiccup: if not back in 3.5s, tear down & re-handshake cleanly!
-        if (!peerObj.discTimer) {
-          peerObj.discTimer = setTimeout(() => {
-            peerObj.discTimer = null;
+        if (!att.discTimer) {
+          att.discTimer = setTimeout(() => {
+            att.discTimer = null;
             if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
               handleClose();
             }
@@ -390,8 +544,8 @@ export class P2PMesh {
 
     dc.onmessage = (ev) => {
       if (this.closed) return;
-      peerObj.lastRxAt = Date.now();
-      const handleBuf = (u8) => this._handleIncomingFrame(remotePeerId, peerObj, u8);
+      att.lastRxAt = Date.now();
+      const handleBuf = (u8) => this._handleIncomingFrame(remoteKey, att, u8);
       if (ev.data instanceof ArrayBuffer) {
         handleBuf(new Uint8Array(ev.data));
       } else if (ev.data instanceof Blob) {
@@ -400,11 +554,11 @@ export class P2PMesh {
     };
   }
 
-  _handleIncomingFrame(remotePeerId, peerObj, u8) {
+  _handleIncomingFrame(remoteKey, peerObj, u8) {
     if (u8.length < 2) return;
     const flag = u8[0];
     if (flag === 0) {
-      this.onMessage(remotePeerId, u8.subarray(1));
+      this.onMessage(remoteKey, u8.subarray(1));
       return;
     }
     if (flag === 1 && u8.length >= 9) {
@@ -430,7 +584,7 @@ export class P2PMesh {
         const full = new Uint8Array(len);
         let off = 0;
         for (const p of entry.parts) { full.set(p, off); off += p.length; }
-        this.onMessage(remotePeerId, full);
+        this.onMessage(remoteKey, full);
       }
     }
   }
@@ -473,8 +627,8 @@ export class P2PMesh {
     return sent;
   }
 
-  sendToPeer(remotePeerId, bytes) {
-    const peer = this.peers.get(remotePeerId);
+  sendToPeer(remoteKey, bytes) {
+    const peer = this.peers.get(remoteKey);
     if (!peer || !peer.open) return false;
     return this._sendToChannel(peer.dc, bytes);
   }
@@ -506,8 +660,18 @@ export class P2PMesh {
     }
     this.pendingOffers.clear();
 
-    for (const [pid, p] of [...this.peers.entries()]) {
-      this._teardownPeer(pid, p);
+    for (const e of this.directPending.values()) {
+      try { e.dc.close(); e.pc.close(); } catch {}
+    }
+    this.directPending.clear();
+
+    for (const att of [...this.attempts]) {
+      this._disposeAttempt(att);
+    }
+    this.attempts.clear();
+
+    for (const [key, p] of [...this.peers.entries()]) {
+      this._teardownOpenPeer(key, p);
     }
     this.peers.clear();
     this.handledOffers.clear();

@@ -8,10 +8,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/tokens.css" />
-  <link rel="stylesheet" href="css/base.css" />
-  <link rel="stylesheet" href="css/studio.css" />
-  <link rel="stylesheet" href="css/reveal.css" />
+  <link rel="stylesheet" href="css/tokens.css?v=3" />
+  <link rel="stylesheet" href="css/base.css?v=3" />
+  <link rel="stylesheet" href="css/studio.css?v=3" />
+  <link rel="stylesheet" href="css/reveal.css?v=3" />
 </head>
 <body>
   <!-- Top Bar -->
@@ -123,6 +123,10 @@
             <button class="btn btn-sm" id="btn-lobby-reconnect" style="width:100%;margin-top:8px" title="Обновить связь, если кто-то не появился или отвалился">
               🔄 Переподключить связь
             </button>
+            <details id="lobby-net-diag-wrap" style="margin-top:8px;font-size:11.5px;color:var(--text-muted)">
+              <summary id="lobby-net-diag-summary" style="cursor:pointer;user-select:none">v3 • диагностика связи</summary>
+              <div id="lobby-net-diag-detail" style="margin-top:6px;padding:8px;border-radius:8px;background:var(--bg-subtle);font-family:var(--font-mono);font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></div>
+            </details>
           </div>
           <p id="lobby-offline-note" style="margin:0;font-size:13.5px;color:var(--text-secondary)">
             Локальный режим. Хотите играть с разных устройств? Выйдите и создайте онлайн-комнату.
@@ -904,6 +908,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

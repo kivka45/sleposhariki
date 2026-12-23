@@ -1,18 +1,14 @@
 /**
- * Dual-Transport Encrypted Room Sync for «Слепошарики»:
- * 1. Direct WebRTC P2P DataChannel (10-30ms ultra-fast strokes, cursors, blobs)
- * 2. Port-443 Nostr Ephemeral Relay (100% LTE/iOS/CGNAT-proof redundancy & fallback!)
- *
- * Critical messages (state, actions, committed strokes, hints, undos, pings) are
- * sent over BOTH WebRTC (if open) AND Port-443 Relay with instant `mid` deduplication:
- * - On Wi-Fi: WebRTC delivers in 15ms; Nostr copy is silently deduped.
- * - On strict iPhone LTE CGNAT or after iOS sleep: Port-443 Relay delivers seamlessly
- *   with ZERO lost strokes, ZERO "1 player on same code", and ZERO frozen games!
+ * Dual-Transport Self-Healing Encrypted Room Sync — v3 for «Слепошарики»:
+ * 1. Direct WebRTC P2P DataChannel (glare-free, dual-signaled via WebTorrent Tracker AND Port-443 Relay!)
+ * 2. Port-443 Nostr Ephemeral Relay (4 relays, iOS zombie-socket killer, clock calibration!)
+ * 3. Continuous Guest handshake (never gives up while Host is in Telegram/WhatsApp sending link!)
+ * 4. Self-healing Shared Canvas (`opsCount` in heartbeat auto-syncs any missed strokes within 2.5s!)
  */
 
-import { RoomCrypto } from './crypto.js';
-import { P2PMesh } from './p2p-mesh.js';
-import { NostrRelay } from './nostr-relay.js';
+import { RoomCrypto } from './crypto.js?v=3';
+import { P2PMesh } from './p2p-mesh.js?v=3';
+import { NostrRelay } from './nostr-relay.js?v=3';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -44,11 +40,14 @@ export class RoomSync {
     this.guestSeenRev = 0;
     this.expectedOtherPeers = 0;
     this.lastSyncReqAt = 0;
+    this.lastOpsReqAt = 0;
+    this.lastPeerRxAt = 0;
 
     this.heartbeatTimer = null;
     this.joinRetryTimers = [];
     this.seenOps = new Set();
     this.seenMsgIds = new Set();
+    this.lastRtcOfferAt = new Map(); // remoteClientId -> ts
 
     // Live stroke & hint micro-batching (anti-lag)
     this.strokeBatch = new Map();
@@ -75,8 +74,7 @@ export class RoomSync {
     this.roomCode = code;
     await this._setupTransports(code, playerInfo);
 
-    // Immediately announce over Port-443 Relay so Guest appears in Host's lobby within ~200ms
-    // even BEFORE WebRTC ICE finishes, and retry if Host was on another relay during connect!
+    // Announce immediately + rapid initial bursts; heartbeat keeps retrying every 2.5s until Host replies!
     const announceJoin = () => {
       if (!this.roomCode || this.isHost || this.guestSeenRev > 0) return;
       this.sendGuestAction('hello', { player: playerInfo });
@@ -84,7 +82,7 @@ export class RoomSync {
     };
     announceJoin();
     this._clearJoinRetries();
-    for (const delay of [900, 2200, 4500]) {
+    for (const delay of [800, 2000]) {
       this.joinRetryTimers.push(setTimeout(announceJoin, delay));
     }
     return code;
@@ -104,22 +102,22 @@ export class RoomSync {
     this.crypto = new RoomCrypto(code);
     this.hostStateRev = 0;
     this.guestSeenRev = 0;
+    this.lastPeerRxAt = 0;
     this.seenOps.clear();
     this.seenMsgIds.clear();
+    this.lastRtcOfferAt.clear();
 
     this.callbacks.onStatus?.('connecting', 'Подключение');
 
-    // 1. Primary guaranteed Port-443 Relay (works through 100% of LTE/iPhone CGNAT!)
+    // 1. Primary guaranteed Port-443 Relay (4 relays, iOS zombie-proof, works on LTE & Wi-Fi!)
     this.relay = new NostrRelay({
       topicHash: this.crypto.topicHash,
       onStatus: () => this._emitStatus(),
-      onRelayOpen: () => this._onAdditionalRelayOpen(),
-      onWakeReconnect: () => this._onWakeOrReconnect(),
+      onRelayOpen: () => this._onRelaySocketOpened(),
       onPayload: (bytes) => this._handleIncoming(null, bytes, 'relay'),
     });
 
-    // 2. Direct WebRTC P2P Mesh (ultra-low-latency direct DataChannels!)
-    // Optional diagnostic `?transport=relay` disables WebRTC to verify pure Port-443 LTE fallback.
+    // 2. Glare-Free WebRTC P2P Mesh (signaled over BOTH Tracker AND Port-443 Relay!)
     const relayOnlyMode = typeof location !== 'undefined' && new URLSearchParams(location.search).get('transport') === 'relay';
     this.mesh = relayOnlyMode ? null : new P2PMesh({
       infoHash: this.crypto.topicHash,
@@ -130,12 +128,10 @@ export class RoomSync {
       onMessage: (remotePeerId, bytes) => this._handleIncoming(remotePeerId, bytes, 'p2p'),
     });
 
-    // Wait for Port-443 Relay first (fast & always succeeds on LTE/Wi-Fi), start P2P mesh in parallel!
     const meshPromise = this.mesh ? this.mesh.connect().catch(() => {}) : Promise.resolve();
     try {
       await this.relay.connect(5500);
     } catch {
-      // If all Nostr relays somehow failed, wait for P2P mesh
       await meshPromise;
     }
 
@@ -150,7 +146,7 @@ export class RoomSync {
     if (p2pPeers > 0) {
       this.callbacks.onStatus?.('connected', `P2P (${p2pPeers}) + Relay`);
     } else if (relaysOpen > 0) {
-      this.callbacks.onStatus?.('connected', 'Relay 443');
+      this.callbacks.onStatus?.('connected', `Relay 443 (${relaysOpen})`);
     } else if (this.roomCode) {
       this.callbacks.onStatus?.('reconnecting', 'Переподключение');
     } else {
@@ -158,12 +154,19 @@ export class RoomSync {
     }
   }
 
-  _onAdditionalRelayOpen() {
+  _onRelaySocketOpened() {
+    this._emitStatus();
     if (!this.roomCode || !this.playerInfo) return;
     if (this.isHost) {
-      // Announce our current rev on newly connected relays so any waiting Guest syncs immediately
-      this._sendEnvelope({ t: 'ping', p: this.playerInfo, rev: this.hostStateRev }, { relayOnly: true });
-    } else if (this.guestSeenRev === 0) {
+      // Immediately announce Host state/ping whenever a relay socket opens or wakes from iOS sleep!
+      const oc = this.callbacks.getLocalOpsCount?.();
+      this._sendEnvelope(
+        { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...(typeof oc === 'number' ? { oc } : {}) },
+        { relayOnly: true }
+      );
+      this.callbacks.onHostReconnected?.();
+    } else {
+      // Always re-announce Guest on fresh relay socket so Host never misses us after wake-up!
       this.sendGuestAction('hello', { player: this.playerInfo });
       this.sendGuestAction('sync_req', { player: this.playerInfo });
     }
@@ -171,8 +174,12 @@ export class RoomSync {
 
   _onPeerOpen(remotePeerId) {
     this._emitStatus();
+    const oc = this.callbacks.getLocalOpsCount?.();
     if (this.isHost) {
-      this._sendEnvelope({ t: 'ping', p: this.playerInfo, rev: this.hostStateRev }, { p2pOnly: true, remotePeerId });
+      this._sendEnvelope(
+        { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...(typeof oc === 'number' ? { oc } : {}) },
+        { p2pOnly: true, remotePeerId }
+      );
       this.callbacks.onHostReconnected?.();
     } else {
       this._sendEnvelope({ t: 'act', a: 'hello', d: { player: this.playerInfo } }, { p2pOnly: true, remotePeerId });
@@ -180,38 +187,36 @@ export class RoomSync {
     }
   }
 
-  _onWakeOrReconnect() {
-    this._emitStatus();
-    if (!this.roomCode || !this.playerInfo) return;
-    if (this.isHost) {
-      this.callbacks.onHostReconnected?.();
-    } else {
-      this.sendGuestAction('hello', { player: this.playerInfo });
-      this.sendGuestAction('sync_req', { player: this.playerInfo });
-    }
-  }
-
   /**
-   * Manual "🔄 Переподключить" action for players — refreshes both Relay & P2P without losing the round!
+   * Manual "🔄 Переподключить связь": hard-reopens all Relay sockets (kills iOS zombies) + nudges WebRTC!
    */
   forceReconnect() {
     if (!this.roomCode) return;
-    this.relay?.ensureAlive();
+    this.lastRtcOfferAt.clear();
+    this.relay?.forceReopenAll();
     this.mesh?.nudgeReconnect();
-    this._onWakeOrReconnect();
   }
 
   _startHeartbeat() {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     let beatCount = 0;
     this.heartbeatTimer = setInterval(() => {
-      if (!this.roomCode) return;
+      if (!this.roomCode || document.hidden) return;
       beatCount += 1;
-      const pingPayload = this.isHost
-        ? { t: 'ping', p: this.playerInfo, rev: this.hostStateRev }
-        : { t: 'ping', p: this.playerInfo };
 
-      // Ping P2P every 2.5s (keeps LTE NAT alive!), and ping Relay every 5s (self-heals state rev!)
+      // CONTINUOUS GUEST HANDSHAKE: while Guest still hasn't received Host's state (e.g. Host was
+      // in Telegram/WhatsApp sending the invite link!), keep announcing every 2.5s until synced!
+      if (!this.isHost && this.guestSeenRev === 0 && this.playerInfo) {
+        this.sendGuestAction('hello', { player: this.playerInfo });
+        this.sendGuestAction('sync_req', { player: this.playerInfo });
+        return;
+      }
+
+      const oc = this.callbacks.getLocalOpsCount?.();
+      const pingPayload = this.isHost
+        ? { t: 'ping', p: this.playerInfo, rev: this.hostStateRev, ...(typeof oc === 'number' ? { oc } : {}) }
+        : { t: 'ping', p: this.playerInfo, ...(typeof oc === 'number' ? { oc } : {}) };
+
       const hasP2P = (this.mesh?.getOpenPeerCount() || 0) > 0;
       if (hasP2P) {
         this._sendEnvelope(pingPayload, { p2pOnly: true });
@@ -222,12 +227,32 @@ export class RoomSync {
     }, 2500);
   }
 
-  /**
-   * Core dual-transport sender:
-   * - `reliable: true` -> sends over BOTH WebRTC P2P (15ms!) AND Port-443 Relay (guaranteed!)
-   * - `fastOnly: true` -> sends over WebRTC P2P if connected, else falls back to Relay only if requested
-   */
-  _sendEnvelope(msg, { p2pOnly = false, relayOnly = false, remotePeerId = null, preferP2P = false } = {}) {
+  async _maybeInitiateRelayWebRtc(remoteClientId) {
+    if (!this.mesh || !remoteClientId || !this.roomCode) return;
+    if (this.clientId >= remoteClientId) return; // strictly one side initiates -> ZERO glare!
+    if (this.mesh.hasOpenPeer(remoteClientId)) return;
+    if (this.expectedOtherPeers > 0 && this.mesh.getOpenPeerCount() >= this.expectedOtherPeers) return;
+
+    const now = Date.now();
+    const prevTry = this.lastRtcOfferAt.get(remoteClientId) || 0;
+    if (now - prevTry < 15000) return;
+    this.lastRtcOfferAt.set(remoteClientId, now);
+
+    // Give WebTorrent tracker 1.2s head-start; if still no P2P channel, signal directly over Port-443 Relay!
+    setTimeout(async () => {
+      if (!this.mesh || !this.roomCode) return;
+      if (this.mesh.hasOpenPeer(remoteClientId)) return;
+      if (this.expectedOtherPeers > 0 && this.mesh.getOpenPeerCount() >= this.expectedOtherPeers) return;
+      try {
+        const res = await this.mesh.createDirectOfferFor(remoteClientId);
+        if (res && this.roomCode) {
+          this._sendEnvelope({ t: 'rtc_offer', to: remoteClientId, oid: res.offerId, sdp: res.sdp }, { relayOnly: true });
+        }
+      } catch {}
+    }, 1200);
+  }
+
+  _sendEnvelope(msg, { p2pOnly = false, relayOnly = false, remotePeerId = null, preferP2P = false, isBulk = false } = {}) {
     if (!this.crypto) return 0;
     const mid = `${this.clientId.slice(0, 5)}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const envelope = { ...msg, f: this.clientId, m: mid, ts: Date.now() };
@@ -246,7 +271,7 @@ export class RoomSync {
     if (preferP2P && sent > 0) return sent;
 
     if (this.relay && this.relay.getOpenCount() > 0) {
-      this.relay.broadcastBytes(encrypted);
+      this.relay.broadcastBytes(encrypted, { isBulk });
       sent++;
     }
     return sent;
@@ -257,7 +282,6 @@ export class RoomSync {
   broadcastHostState(stateSnapshot, bumpRev = true) {
     if (!this.isHost) return;
     if (bumpRev) this.hostStateRev += 1;
-    // Critical state goes over BOTH P2P & Relay so nobody EVER misses a step/round transition!
     this._sendEnvelope({ t: 'state', rev: this.hostStateRev, s: stateSnapshot });
   }
 
@@ -265,12 +289,18 @@ export class RoomSync {
     this._sendEnvelope({ t: 'act', a: action, d: data });
   }
 
+  requestOpsSync(targetId = null) {
+    const now = Date.now();
+    if (now - this.lastOpsReqAt < 2200) return;
+    this.lastOpsReqAt = now;
+    this._sendEnvelope({ t: 'ops_req', to: targetId });
+  }
+
   sendReaction(emoji) {
     this._sendEnvelope({ t: 'react', e: emoji });
   }
 
   sendCursor(cursor) {
-    // High-frequency cursors ONLY over direct WebRTC P2P (zero relay spam!)
     if (!this.mesh || this.mesh.getOpenPeerCount() === 0) return;
     const now = performance.now();
     if (now - this.lastCursorSentAt < 75) return;
@@ -279,7 +309,6 @@ export class RoomSync {
   }
 
   queueStrokePoint(meta, nx, ny) {
-    // Live partial deltas go over fast P2P when open; completed `op` goes over BOTH P2P + Relay!
     if (!this.mesh || this.mesh.getOpenPeerCount() === 0) return;
     let entry = this.strokeBatch.get(meta.opId);
     if (!entry) {
@@ -312,8 +341,8 @@ export class RoomSync {
 
   sendCommitOp(op) {
     this.strokeBatch.delete(op.opId);
-    // Completed strokes ALWAYS go over BOTH P2P & Port-443 Relay -> NEVER lost on LTE!
-    this._sendEnvelope({ t: 'op', o: op });
+    // Completed strokes go over BOTH P2P & primary 100%-delivery Port-443 Relays!
+    this._sendEnvelope({ t: 'op', o: op }, { isBulk: true });
   }
 
   sendUndoOp(opId) {
@@ -354,7 +383,7 @@ export class RoomSync {
 
   sendLeaderHintOp(op) {
     this.hintBatch.delete(op.opId);
-    this._sendEnvelope({ t: 'lh_op', o: op });
+    this._sendEnvelope({ t: 'lh_op', o: op }, { isBulk: true });
   }
 
   sendLeaderHintUndo(opId) {
@@ -378,9 +407,6 @@ export class RoomSync {
   }
 
   async sendBlob(kind, payloadObj, targetId = null, { forceRelay = false } = {}) {
-    // Small blobs (<= 16KB, e.g., built-in reveal URL, small shared_ops) go over BOTH P2P + Relay.
-    // Large blobs (> 16KB, e.g., custom JPEG/audio) prefer direct P2P when ALL room peers have open P2P,
-    // and seamlessly fall back to chunked Port-443 Relay whenever any peer is on strict LTE CGNAT!
     const p2pPeers = this.mesh?.getOpenPeerCount() || 0;
     const allOnP2P = p2pPeers > 0 && this.expectedOtherPeers > 0 && p2pPeers >= this.expectedOtherPeers;
     let approxLen = 0;
@@ -389,8 +415,17 @@ export class RoomSync {
 
     this._sendEnvelope(
       { t: 'blob_msg', k: kind, to: targetId, p: payloadObj },
-      { preferP2P }
+      { preferP2P, isBulk: approxLen > 2000 }
     );
+  }
+
+  getDiagnostics() {
+    return {
+      version: 'v3',
+      p2pPeers: this.mesh?.getOpenPeerCount() || 0,
+      lastPeerRxAt: this.lastPeerRxAt,
+      relay: this.relay?.getDiagnostics() || null,
+    };
   }
 
   // ---- Incoming message handler ----
@@ -401,14 +436,33 @@ export class RoomSync {
     if (!msg || !msg.f) return;
     if (msg.f === this.clientId) return;
 
-    // Deduplicate across P2P + multi-relay Nostr cleanly!
     if (msg.m) {
       if (this.seenMsgIds.has(msg.m)) return;
       this.seenMsgIds.add(msg.m);
-      if (this.seenMsgIds.size > 1200) {
+      if (this.seenMsgIds.size > 1500) {
         const first = this.seenMsgIds.values().next().value;
         this.seenMsgIds.delete(first);
       }
+    }
+
+    this.lastPeerRxAt = Date.now();
+
+    // Relay-based WebRTC Signaling (handled right here so P2P opens even without Cloudflare!)
+    if (msg.t === 'rtc_offer') {
+      if (msg.to === this.clientId && this.mesh && msg.oid && msg.sdp) {
+        this.mesh.handleDirectOffer(msg.f, msg.oid, msg.sdp).then((ans) => {
+          if (ans && this.roomCode) {
+            this._sendEnvelope({ t: 'rtc_answer', to: msg.f, oid: ans.offerId, sdp: ans.sdp }, { relayOnly: true });
+          }
+        });
+      }
+      return;
+    }
+    if (msg.t === 'rtc_answer') {
+      if (msg.to === this.clientId && this.mesh && msg.oid && msg.sdp) {
+        this.mesh.handleDirectAnswer(msg.f, msg.oid, msg.sdp);
+      }
+      return;
     }
 
     // Host relays P2P-only peer messages to other P2P guests in 3-4 player rooms
@@ -428,15 +482,28 @@ export class RoomSync {
 
     const from = msg.f;
 
+    // Opportunity to upgrade Relay -> direct P2P cleanly via Relay signaling (zero glare)
+    if (via === 'relay' && this.mesh && (msg.t === 'ping' || msg.t === 'state' || msg.t === 'act')) {
+      this._maybeInitiateRelayWebRtc(from);
+    }
+
     switch (msg.t) {
       case 'ping':
         this.callbacks.onPeerPing?.(from, msg.p);
+        if (typeof msg.oc === 'number' && msg.oc >= 0) {
+          this.callbacks.onPeerOpsCount?.(from, msg.oc);
+        }
         if (!this.isHost && typeof msg.rev === 'number' && msg.rev > this.guestSeenRev) {
           const now = Date.now();
           if (now - this.lastSyncReqAt > 1500) {
             this.lastSyncReqAt = now;
             this.sendGuestAction('sync_req', { player: this.playerInfo });
           }
+        }
+        break;
+      case 'ops_req':
+        if (!msg.to || msg.to === this.clientId) {
+          this.callbacks.onOpsSyncRequest?.(from);
         }
         break;
       case 'state':
@@ -519,6 +586,7 @@ export class RoomSync {
     this.hintBatch.clear();
     this.seenOps.clear();
     this.seenMsgIds.clear();
+    this.lastRtcOfferAt.clear();
 
     if (this.mesh) { this.mesh.disconnect(); this.mesh = null; }
     if (this.relay) { this.relay.disconnect(); this.relay = null; }

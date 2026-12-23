@@ -4,16 +4,16 @@
  * Encrypted MQTT Room Sync, Theme Switcher, TTS, and Sound FX.
  */
 
-import { AVATAR_COLORS, createInitialState, saveProfile } from './state.js';
-import { RoomSync, normalizeRoomCode } from './net/room-sync.js';
-import { DrawingEngine, CANVAS_W, CANVAS_H, renderOp } from './canvas/engine.js';
-import { RemoteCursorsLayer } from './canvas/grid-overlay.js';
-import { LobbyUI, compressUploadedFileTo43, escapeHtml } from './ui/lobby.js';
-import { DrawingUI } from './ui/drawing-ui.js';
-import { RevealUI } from './ui/reveal-ui.js';
-import { pickRandomBuiltinPuzzles } from './puzzles-builtin.js';
-import { tts } from './ui/tts.js';
-import { sfx } from './ui/sound.js';
+import { AVATAR_COLORS, createInitialState, saveProfile } from './state.js?v=3';
+import { RoomSync, normalizeRoomCode } from './net/room-sync.js?v=3';
+import { DrawingEngine, CANVAS_W, CANVAS_H, renderOp } from './canvas/engine.js?v=3';
+import { RemoteCursorsLayer } from './canvas/grid-overlay.js?v=3';
+import { LobbyUI, compressUploadedFileTo43, escapeHtml } from './ui/lobby.js?v=3';
+import { DrawingUI } from './ui/drawing-ui.js?v=3';
+import { RevealUI } from './ui/reveal-ui.js?v=3';
+import { pickRandomBuiltinPuzzles } from './puzzles-builtin.js?v=3';
+import { tts } from './ui/tts.js?v=3';
+import { sfx } from './ui/sound.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -175,6 +175,24 @@ const roomSync = new RoomSync({
         broadcastHostState();
       }
     },
+    getLocalOpsCount: () => {
+      if (state.view === 'drawing' && state.settings.gameMode === 'shared' && !isMeLeader()) {
+        return engine.ops.length;
+      }
+      return -1;
+    },
+    onPeerOpsCount: (fromId, remoteCount) => {
+      if (state.view !== 'drawing' || state.settings.gameMode !== 'shared' || isMeLeader()) return;
+      if (remoteCount !== engine.ops.length) {
+        roomSync.requestOpsSync(fromId);
+      }
+    },
+    onOpsSyncRequest: (fromId) => {
+      if (state.view !== 'drawing' || state.settings.gameMode !== 'shared' || isMeLeader()) return;
+      if (engine.ops.length > 0) {
+        roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, fromId, { forceRelay: true });
+      }
+    },
     onGuestAction: (fromId, action, data) => {
       if (!state.connection.isHost) return;
       handleGuestActionAsHost(fromId, action, data);
@@ -262,6 +280,7 @@ const actions = {
   toast: showToast,
   broadcastState: () => broadcastHostState(),
   forceReconnect: () => triggerManualReconnect(),
+  getNetDiagnostics: () => roomSync.getDiagnostics(),
 
   updateSetting: (key, val) => {
     if (!state.connection.isHost) return;
@@ -424,7 +443,12 @@ function triggerManualReconnect() {
   if (state.connection.mode !== 'online' || !state.connection.roomCode) return;
   roomSync.forceReconnect();
   if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
-    roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, null, { forceRelay: true });
+    // Wait 1.2s for fresh sockets to finish opening before pushing local shared strokes
+    setTimeout(() => {
+      if (state.view === 'drawing' && state.settings.gameMode === 'shared' && engine.ops.length > 0) {
+        roomSync.sendBlob('shared_ops', { roundId: state.round.id, ops: engine.getCompactOps() }, null, { forceRelay: true });
+      }
+    }, 1200);
   }
   showToast('🔄 Переподключаем связь (P2P + Relay 443)...');
 }

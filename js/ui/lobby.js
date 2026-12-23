@@ -39,6 +39,11 @@ export class LobbyUI {
     this.leaderUploadData = null; // { imageData, filename }
     this._initCategories();
     this._bindEvents();
+    setInterval(() => {
+      if (this.state.view === 'lobby' && this.state.connection.mode === 'online') {
+        this.renderNetDiagnostics();
+      }
+    }, 2000);
   }
 
   _initCategories() {
@@ -479,6 +484,7 @@ export class LobbyUI {
       badge.title = connection.brokerName?.includes('P2P')
         ? 'Прямое P2P-соединение + резервный Port-443 Relay активны'
         : 'Подключено через Port-443 Relay (надёжно работает на LTE/iPhone)';
+      this.renderNetDiagnostics();
     } else {
       $('lobby-conn-badge').textContent = 'Локально';
     }
@@ -605,6 +611,25 @@ export class LobbyUI {
     }
 
     this._renderSourceTabs();
+  }
+
+  renderNetDiagnostics() {
+    const sumEl = $('lobby-net-diag-summary');
+    const detEl = $('lobby-net-diag-detail');
+    if (!sumEl || !detEl) return;
+    const d = this.actions.getNetDiagnostics?.();
+    if (!d) return;
+    const rOpen = d.relay?.open || 0;
+    const rTot = d.relay?.total || 0;
+    const rxAgo = d.lastPeerRxAt ? `${Math.max(0, Math.round((Date.now() - d.lastPeerRxAt) / 1000))}с назад` : 'нет';
+    sumEl.textContent = `${d.version} • Relay: ${rOpen}/${rTot} • P2P: ${d.p2pPeers} • RX: ${rxAgo}`;
+    const relayLines = (d.relay?.relays || []).map((r) => {
+      const icon = r.state === 'open' ? '✅' : r.state === 'connecting' ? '⏳' : '❌';
+      const err = r.err ? ` [${r.err}]` : '';
+      return `${icon} ${r.name} (ok:${r.ok}${r.rej ? ` rej:${r.rej}` : ''})${err}`;
+    });
+    const skew = d.relay?.clockOffsetSec ? ` • сдвиг часов: ${d.relay.clockOffsetSec}с` : '';
+    detEl.textContent = relayLines.join('\n') + `\nP2P peers: ${d.p2pPeers} • RX пакетов: ${d.relay?.rxCount || 0}${skew}`;
   }
 }
 
